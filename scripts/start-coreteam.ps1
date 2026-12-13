@@ -52,6 +52,7 @@ while (-not (Test-Port 5432) -and (Get-Date) -lt $deadline) {
 }
 if (-not (Test-Port 5432)) { Write-Warning "PostgreSQL is not running on port 5432. The backend will fail until it is." }
 
+
 # 2. Backend ------------------------------------------------------------------
 if (Test-Port 8000) {
     Write-Host "Backend already running."

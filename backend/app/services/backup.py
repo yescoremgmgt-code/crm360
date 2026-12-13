@@ -54,7 +54,7 @@ def create_backup() -> dict:
     try:
         pg_dump = find_pg_dump()
         if not pg_dump:
-            raise ServiceError("pg_dump was not found. Is PostgreSQL installed in C:\\Program Files\\PostgreSQL?")
+            raise ServiceError("pg_dump was not found on the server. Is PostgreSQL installed?")
         url = make_url(get_settings().database_url)
         target = BACKUP_DIR / datetime.now().strftime("%Y-%m-%d_%H%M%S")
         target.mkdir(parents=True, exist_ok=True)

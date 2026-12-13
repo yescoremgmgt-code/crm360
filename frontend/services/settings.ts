@@ -26,6 +26,7 @@ export interface BackupInfo {
 
 export interface SystemStatus {
   version: string;
+  server?: { host: string };
   environment: string;
   secure_cookies: boolean;
   timezone: string;

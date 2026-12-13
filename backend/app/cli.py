@@ -400,6 +400,14 @@ def cmd_reset_password(args: argparse.Namespace) -> None:
         print(f"Password changed. Log in as '{user.username}'.")
 
 
+def cmd_backup(_: argparse.Namespace) -> None:
+    """Same backup as the Settings button: backups/<date>/coreteam360.dump + storage.zip, keeps 14."""
+    from app.services.backup import create_backup
+
+    b = create_backup()
+    print(f"Backup {b['name']} saved ({b['database_bytes'] + b['files_bytes']:,} bytes).")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m app.cli", description="Yes Print CRM 360 setup")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -430,6 +438,9 @@ def main() -> None:
     p = sub.add_parser("check-order-totals", help="List orders whose amount isn't the total of their products")
     p.add_argument("--fix", action="store_true", help="correct them (recorded on each order's timeline)")
     p.set_defaults(func=cmd_check_order_totals)
+
+    p = sub.add_parser("backup", help="Back up the database and uploaded files (used by the daily timer)")
+    p.set_defaults(func=cmd_backup)
 
     p = sub.add_parser("seed-team", help="Create departments and the six core team accounts")
     p.set_defaults(func=cmd_seed_team)

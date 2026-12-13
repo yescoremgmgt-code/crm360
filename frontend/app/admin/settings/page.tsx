@@ -125,6 +125,7 @@ function SystemCard() {
           )}
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-sm">
             <Stat label="Version" value={`v${status.version} · ${status.environment}`} />
+            <Stat label="Server" value={status.server?.host ?? "—"} />
             <Stat label="Time zone" value={status.timezone} />
             <Stat label="Database" value={`PostgreSQL ${status.postgres_version ?? "?"}`} />
             <Stat label="Database size" value={status.database_bytes != null ? formatSize(status.database_bytes) : "—"} />

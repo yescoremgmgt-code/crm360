@@ -19,7 +19,7 @@ from app.services.errors import NotFoundError, ServiceError
 from app.websocket.hub import hub
 
 router = APIRouter(tags=["settings"])
-APP_VERSION = "2.59.0"
+APP_VERSION = "2.61.0"
 
 SessionDep = Annotated[UserSession, Depends(get_current_session)]
 
@@ -177,6 +177,7 @@ def system_status(_: AdminUser, db: DbDep):
     backups = backup_svc.list_backups()
     return {
         "version": APP_VERSION,
+        "server": {"host": __import__("socket").gethostname()},
         "environment": s.environment,
         "secure_cookies": s.cookie_secure,
         "timezone": s.timezone,
