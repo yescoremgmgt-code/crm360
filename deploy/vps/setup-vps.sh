@@ -39,7 +39,13 @@ grep -q '^DATABASE_URL=' "$UP/.env" || die "DATABASE_URL is missing in $UP/.env"
 # --- 1. System packages ------------------------------------------------------------
 say "1/12  Updating Ubuntu and installing basic tools (a few minutes)"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
+wait_apt() {  # a fresh VPS runs Ubuntu's own updates in the background for a few minutes
+    while pgrep -x apt-get >/dev/null || pgrep -x apt >/dev/null || pgrep -x dpkg >/dev/null; do
+        echo "    Waiting for Ubuntu's own background update to finish..."; sleep 10
+    done
+}
+wait_apt
+wait_apt; apt-get update -y
 apt-get upgrade -y
 apt-get install -y curl git ufw fail2ban unzip zip ca-certificates gnupg build-essential \
     python3 python3-venv python3-dev lsb-release
@@ -60,7 +66,7 @@ if ! command -v "/usr/lib/postgresql/$PG/bin/postgres" >/dev/null 2>&1; then
     curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
     echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
         > /etc/apt/sources.list.d/pgdg.list
-    apt-get update -y
+    wait_apt; apt-get update -y
     apt-get install -y "postgresql-$PG" "postgresql-client-$PG"
 fi
 systemctl enable --now postgresql
@@ -81,7 +87,7 @@ if ! command -v cloudflared >/dev/null; then
     curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg -o /usr/share/keyrings/cloudflare-main.gpg
     echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
         > /etc/apt/sources.list.d/cloudflared.list
-    apt-get update -y
+    wait_apt; apt-get update -y
     apt-get install -y cloudflared
 fi
 ok "$(cloudflared --version 2>&1 | head -1)"
@@ -166,7 +172,8 @@ if [ -f "$UP/backup/coreteam360.dump" ] && [ ! -f "$RESTORED_FLAG" ]; then
         "$UP/backup/coreteam360.dump" || die "pg_restore failed (see above). Is PostgreSQL $PG the same main version as on the laptop?"
     if [ -f "$UP/backup/storage.zip" ]; then
         echo "    Unpacking uploaded files..."
-        unzip -oq "$UP/backup/storage.zip" -d "$APP/storage"
+        # zips made on Windows use \ in paths: unzip fixes them but exits with 1 (warning) - that is fine
+        unzip -oq "$UP/backup/storage.zip" -d "$APP/storage" || [ $? -eq 1 ] || die "Unpacking storage.zip failed"
         chown -R "$APP_USER:$APP_USER" "$APP/storage"
     fi
     touch "$RESTORED_FLAG"
@@ -283,7 +290,7 @@ ok "Daily backup at 21:30 into $APP/backups"
 echo "    Waiting for the CRM to answer..."
 VER=""
 for _ in $(seq 1 30); do
-    VER=$(curl -fsS http://127.0.0.1:8000/openapi.json 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin)['info']['version'])" 2>/dev/null || true)
+    VER=$(curl -fsS http://127.0.0.1:8000/api/health 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin).get('version') or 'ok')" 2>/dev/null || true)
     [ -n "$VER" ] && break
     sleep 3
 done

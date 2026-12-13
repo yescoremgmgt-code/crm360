@@ -48,7 +48,7 @@ sudo /usr/bin/systemctl start coreteam-frontend
 WANT=$(python3 -c "import json;print(json.load(open('frontend/package.json'))['version'])")
 VER=""
 for _ in $(seq 1 30); do
-    VER=$(curl -fsS http://127.0.0.1:8000/openapi.json 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin)['info']['version'])" 2>/dev/null || true)
+    VER=$(curl -fsS http://127.0.0.1:8000/api/health 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin).get('version') or 'ok')" 2>/dev/null || true)
     [ -n "$VER" ] && break
     sleep 3
 done

@@ -21,6 +21,6 @@ if echo "$CHANGED" | grep -q '^frontend/package.json$'; then (cd frontend && npm
 sudo /usr/bin/systemctl restart coreteam-backend
 sudo /usr/bin/systemctl start coreteam-frontend
 sleep 8
-VER=$(curl -fsS http://127.0.0.1:8000/openapi.json 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin)['info']['version'])" 2>/dev/null || echo "?")
+VER=$(curl -fsS http://127.0.0.1:8000/api/health 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin).get('version') or 'ok')" 2>/dev/null || true)
 echo -e "\n\033[1;32mRolled back. The VPS is running v$VER.\033[0m"
 echo "Note: the next update-vps brings the newest version again (fix the problem first)."

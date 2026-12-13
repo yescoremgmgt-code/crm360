@@ -8,5 +8,7 @@ router = APIRouter(tags=["health"])
 
 @router.get("/health")
 def health(db: DbDep):
+    from app.main import app
+
     db.execute(text("SELECT 1"))
-    return {"status": "ok"}
+    return {"status": "ok", "version": app.version}
