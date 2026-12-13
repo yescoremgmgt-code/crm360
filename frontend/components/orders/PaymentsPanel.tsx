@@ -1,0 +1,484 @@
+"use client";
+
+import { CheckCircle2, Clock, IndianRupee, Pencil, Plus, Trash2, TriangleAlert, XCircle } from "lucide-react";
+import { useCallback, useEffect, useState } from "react";
+
+import { ProofButton } from "@/components/orders/ProofLightbox";
+import { Alert, Badge, Button, Card, cx, Field, Modal, SelectField, TextAreaField } from "@/components/ui";
+import { errorMessage } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
+import { formatDate } from "@/lib/taskMeta";
+import { ordersService, PAYMENT_MODES, rupee, type Order, type Payment, type PaymentSummary, type ProofRead } from "@/services/orders";
+
+const STEPS: { key: "advance" | "second" | "final"; label: string; when: string }[] = [
+  { key: "advance", label: "Advance", when: "before submitting" },
+  { key: "second", label: "2nd payment", when: "before plate" },
+  { key: "final", label: "Final payment", when: "before dispatch" },
+];
+
+const todayISO = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 10);
+
+/** v2.9: payment proofs on an order — three checkpoints, verified by the Boss / Accounts. */
+export function PaymentsPanel({ order, onChanged }: { order: Order; onChanged?: () => void }) {
+  const [s, setS] = useState<PaymentSummary | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [noProof, setNoProof] = useState(false); // v2.27
+
+  const load = useCallback(() => {
+    ordersService.payments(order.id).then(setS).catch((e) => setError(errorMessage(e)));
+  }, [order.id]);
+  useEffect(load, [load, order.stage, order.stage_status]);
+
+  if (error) return <Alert>{error}</Alert>;
+  if (!s) return null;
+
+  return (
+    <Card className="mb-6">
+      <div className="flex flex-wrap items-center gap-2 border-b border-slate-100 px-5 py-3">
+        <IndianRupee className="h-4 w-4 text-slate-400" aria-hidden />
+        <h2 className="text-base font-semibold text-slate-900">Payments</h2>
+        {s.needed && (
+          <Badge tone="amber">
+            {s.needed === "advance" ? "Advance proof needed" : s.needed === "second" ? "2nd payment proof needed" : "Final payment needed"}
+          </Badge>
+        )}
+        <div className="ml-auto flex flex-wrap gap-2">
+          {s.can_add_no_proof && (
+            <Button variant="ghost" onClick={() => setNoProof(true)} title="Temporary: for orders stuck without a proof">
+              <TriangleAlert className="mr-1 h-4 w-4 text-amber-600" aria-hidden /> Without proof
+            </Button>
+          )}
+          {s.can_add && (
+            <Button variant={s.needed ? "primary" : "secondary"} onClick={() => setAdding(true)}>
+              <Plus className="mr-1 h-4 w-4" aria-hidden /> Add payment proof
+            </Button>
+          )}
+        </div>
+      </div>
+      {s.items.some((p) => p.no_proof && !p.file_id && p.status !== "rejected") && (
+        <div className="border-b border-amber-200 bg-amber-50 px-5 py-2 text-sm text-amber-900">
+          <TriangleAlert className="mr-1 inline h-4 w-4" aria-hidden />
+          This order has a payment passed <b>without proof</b>. It was confirmed by management, not by a proof or bank statement.
+        </div>
+      )}
+
+      {s.missing?.includes("advance") && (
+        <div className="mx-5 mt-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-200">
+          <TriangleAlert className="mr-1 inline h-4 w-4" aria-hidden />
+          <b>Advance payment missing.</b> It was deleted after the order moved on. Add the advance — it is still compulsory.
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-3 px-5 py-4 sm:grid-cols-4">
+        <Stat label="Order amount" value={rupee(s.amount_total)} />
+        <Stat label="Received" value={rupee(s.received)} sub={Number(s.pending) > 0 ? `${rupee(s.pending)} not checked yet` : undefined} />
+        <Stat label="Verified" value={rupee(s.verified)} />
+        {Number(s.balance) < 0
+          ? <Stat label="Excess received" value={rupee(String(-Number(s.balance)))} strong /> /* v2.49: more paid than the order amount */
+          : <Stat label="Balance" value={rupee(s.balance)} strong={Number(s.balance) > 0} />}
+      </div>
+
+      <div className="flex flex-wrap gap-2 px-5 pb-4">
+        {STEPS.map((st) => {
+          const c = s.checkpoints[st.key];
+          return (
+            <div key={st.key} className={cx("flex items-center gap-1.5 rounded-full px-3 py-1 text-xs ring-1",
+              c.verified ? "bg-emerald-50 text-emerald-800 ring-emerald-200" : c.attached ? "bg-amber-50 text-amber-800 ring-amber-200" : "bg-white text-slate-500 ring-slate-200")}>
+              {c.verified ? <CheckCircle2 className="h-3.5 w-3.5" aria-hidden /> : <Clock className="h-3.5 w-3.5" aria-hidden />}
+              <b>{st.label}</b> · {c.verified ? "verified" : c.attached ? "waiting for check" : st.when}
+              {(() => {
+                // v2.34: a stage can be paid in parts — show how much came in and in how many payments
+                const g = s.stages?.find((x) => x.checkpoint === st.key);
+                return g && g.count > 0 ? <span className="opacity-80">· {rupee(g.amount)}{g.count > 1 ? ` in ${g.count} payments` : ""}{g.pending_count > 0 && g.verified_count > 0 ? ` (${g.pending_count} not checked)` : ""}</span> : null;
+              })()}
+            </div>
+          );
+        })}
+      </div>
+
+      {s.items.length > 0 && (
+        <ul className="divide-y divide-slate-100 border-t border-slate-100">
+          {s.items.map((p) => <PaymentRow key={p.id} p={p} canVerify={s.can_verify} onDone={() => { load(); onChanged?.(); }} />)}
+        </ul>
+      )}
+
+      {noProof && (
+        <NoProofPayment orderId={order.id} balance={s.balance === null ? null : String(s.balance)} choose={s.can_choose_checkpoint ? (!s.checkpoints.advance.attached ? "advance" : !s.checkpoints.second.attached && s.next_checkpoint !== "advance" ? "second" : s.next_checkpoint) : null} onClose={() => setNoProof(false)}
+          onSaved={() => { setNoProof(false); load(); onChanged?.(); }} />
+      )}
+      {adding && (
+        <AddPayment orderId={order.id} balance={s.balance} choose={s.can_choose_checkpoint ? (!s.checkpoints.advance.attached ? "advance" : !s.checkpoints.second.attached && s.next_checkpoint !== "advance" ? "second" : s.next_checkpoint) : null} onClose={() => setAdding(false)}
+          onSaved={(n) => { setS(n); setAdding(false); onChanged?.(); }} />
+      )}
+    </Card>
+  );
+}
+
+function Stat({ label, value, sub, strong }: { label: string; value: string; sub?: string; strong?: boolean }) {
+  return (
+    <div>
+      <div className="text-xs text-slate-500">{label}</div>
+      <div className={cx("text-lg font-semibold tabular-nums", strong ? "text-amber-700" : "text-slate-900")}>{value}</div>
+      {sub && <div className="text-[11px] text-amber-700">{sub}</div>}
+    </div>
+  );
+}
+
+function PaymentRow({ p, canVerify, onDone }: { p: Payment; canVerify: boolean; onDone: () => void }) {
+  const [rejecting, setRejecting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [deleting, setDeleting] = useState(false); // v2.34.2
+  const [delReason, setDelReason] = useState("");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function act(verify: boolean) {
+    setBusy(true);
+    setError(null);
+    try {
+      await ordersService.checkPayment(p.id, verify, reason.trim());
+      setRejecting(false);
+      onDone();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <li className="px-5 py-3">
+      <div className="flex flex-wrap items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-base font-semibold tabular-nums text-slate-900">{rupee(p.amount)}</span>
+            <Badge tone="slate">{p.part_label ?? p.checkpoint_label}</Badge>
+            <Badge tone={p.status === "verified" ? "green" : p.status === "rejected" ? "red" : "amber"}>
+              {p.status === "verified" ? "Verified" : p.status === "rejected" ? "Rejected" : "Waiting for check"}
+            </Badge>
+            {p.no_proof && <Badge tone="red">{p.file_id ? "⚠ No UTR / ref. in proof" : "⚠ No proof"}</Badge>}
+            {p.ref_changed && <Badge tone="amber">Ref. changed by hand</Badge>}
+            {p.mode === "cheque" && p.status === "pending" && <Badge tone="amber">Cheque — Boss / Accounts verify</Badge>}
+            {p.bank_status === "matched" && <Badge tone="green">Bank confirmed ✓</Badge>}
+            {p.bank_status === "not_found" && <Badge tone="red">Not found in bank</Badge>}
+            {p.bank_status === "no_reference" && <Badge tone="red">No reference no. — can&apos;t check with bank</Badge>}
+          </div>
+          <div className="mt-0.5 text-xs text-slate-500">
+            {p.mode_label} · paid {formatDate(p.paid_on)}{p.reference ? ` · ref ${p.reference}` : ""} · added by {p.added_by}, {formatDateTime(p.added_at)}
+          </div>
+          {p.note && <div className="mt-0.5 text-xs text-slate-600">{p.note}</div>}
+          {p.no_proof && !p.file_id && <div className="mt-0.5 text-xs font-medium text-red-700">Passed without proof by {p.verified_by}: {p.no_proof_reason}</div>}
+          {p.no_proof && !!p.file_id && <div className="mt-0.5 text-xs font-medium text-red-700">The proof has no UTR / reference number — counted as without proof. Only the Boss or Accounts can verify it.</div>}
+          {p.ref_changed && <div className="mt-0.5 text-xs text-amber-800">The proof shows <b>{p.proof_read_ref}</b>; the reference was changed to <b>{p.reference}</b>.</div>}
+          {p.status === "verified" && p.verified_by && <div className="mt-0.5 text-xs text-emerald-700">Verified by {p.verified_by}, {formatDateTime(p.verified_at)}</div>}
+          {p.status === "rejected" && <div className="mt-0.5 text-xs text-red-700">Rejected by {p.verified_by}: {p.reject_reason}</div>}
+        </div>
+        <div className="flex items-center gap-2">
+          {p.file_id && (
+            <ProofButton fileId={p.file_id} name={p.file_name} type={p.file_type} className="text-sm font-medium text-navy-700 hover:underline">
+              View proof
+            </ProofButton>
+          )}
+          {p.can_edit && !rejecting && (
+            <Button variant="ghost" onClick={() => setEditing(true)} title={p.checked ? "Correct this checked payment (reason needed)" : "Fix a mistake in this entry"}>
+              <Pencil className="mr-1 h-4 w-4" aria-hidden /> {p.checked ? "Correct" : "Edit"}
+            </Button>
+          )}
+          {p.can_delete && !rejecting && (
+            <Button variant="ghost" onClick={() => setDeleting(true)} title="Delete this payment entry (reason needed)" className="text-red-600">
+              <Trash2 className="mr-1 h-4 w-4" aria-hidden /> Delete
+            </Button>
+          )}
+          {canVerify && p.status === "pending" && !rejecting && (
+            <>
+              <Button onClick={() => void act(true)} loading={busy}><CheckCircle2 className="mr-1 h-4 w-4" aria-hidden /> Verify</Button>
+              <Button variant="secondary" onClick={() => setRejecting(true)}><XCircle className="mr-1 h-4 w-4" aria-hidden /> Reject</Button>
+            </>
+          )}
+        </div>
+      </div>
+      {rejecting && (
+        <div className="mt-2 space-y-2">
+          <TextAreaField label="Why is this proof rejected? *" name={`rej-${p.id}`} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={1000}
+            placeholder="e.g. Amount not received in the bank / screenshot unclear" />
+          <div className="flex gap-2">
+            <Button variant="danger" onClick={() => void act(false)} loading={busy} disabled={reason.trim().length < 3}>Reject proof</Button>
+            <Button variant="ghost" onClick={() => setRejecting(false)}>Cancel</Button>
+          </div>
+        </div>
+      )}
+      {error && <div className="mt-2"><Alert>{error}</Alert></div>}
+      {editing && <EditPayment p={p} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); onDone(); }} />}
+      {deleting && (
+        <Modal open onClose={() => setDeleting(false)} title="Delete this payment?"
+          footer={<>
+            <Button variant="ghost" onClick={() => setDeleting(false)}>Cancel</Button>
+            <Button variant="danger" loading={busy} disabled={delReason.trim().length < 3} onClick={async () => {
+              setBusy(true); setError(null);
+              try { await ordersService.deletePayment(p.id, delReason.trim()); setDeleting(false); onDone(); }
+              catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+            }}>Delete payment</Button>
+          </>}>
+          <p className="mb-3 text-sm text-slate-700">
+            <b>{p.part_label ?? p.checkpoint_label}</b> · {rupee(p.amount)} · {p.mode_label} · {formatDate(p.paid_on)}
+          </p>
+          <p className="mb-3 text-sm text-slate-600">
+            It is removed from the order&apos;s totals. The order timeline keeps a record of it, with your reason. The order
+            doesn&apos;t move back, but the advance is still needed to move it forward.
+          </p>
+          <TextAreaField label="Why is it being deleted? *" name={`del-${p.id}`} value={delReason} onChange={(e) => setDelReason(e.target.value)}
+            rows={2} maxLength={1000} placeholder="e.g. Added twice by mistake / wrong order" />
+          {error && <div className="mt-3"><Alert>{error}</Alert></div>}
+        </Modal>
+      )}
+    </li>
+  );
+}
+
+/** v2.14: fix an unchecked payment entry, or (Boss / Accounts) correct a checked one with a reason. */
+function EditPayment({ p, onClose, onSaved }: { p: Payment; onClose: () => void; onSaved: () => void }) {
+  const [v, setV] = useState({ file: null as File | null, amount: String(Number(p.amount)), mode: p.mode, paid_on: p.paid_on, reference: p.reference ?? "" });
+  const [note, setNote] = useState(p.note ?? "");
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const checked = !!p.checked;
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await ordersService.editPayment(p.id, {
+        file: v.file, amount: v.amount, mode: v.mode, paid_on: v.paid_on, reference: v.reference.trim() || undefined,
+        note: note.trim() || undefined, reason: reason.trim() || undefined,
+      });
+      onSaved();
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={checked ? "Correct a checked payment" : "Edit payment entry"}
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button onClick={() => void save()} loading={busy}
+          disabled={!(Number(v.amount) > 0) || !v.paid_on || (checked && reason.trim().length < 3)
+            || (!["cash", "other"].includes(v.mode) && v.reference.replace(/[^0-9a-z]/gi, "").length < 6
+              && !(p.no_proof && !!p.file_id && !v.reference.trim()))}>
+          {checked ? "Save correction" : "Save changes"}
+        </Button>
+      </>}>
+      {checked ? (
+        <p className="mb-3 text-sm text-amber-800">
+          This payment was already {p.bank_status === "matched" ? "confirmed by the bank statement" : "verified"}. The correction and its
+          reason are recorded on the order timeline with the old values, and the salesperson is told.
+          {p.bank_status === "matched" && " If you change its amount or reference number, the bank match is undone."}
+        </p>
+      ) : (
+        <p className="mb-3 text-sm text-slate-600">
+          Fix any mistake below. The old values stay on the order timeline. It will be checked against the bank statement again.
+        </p>
+      )}
+      <PaymentFields value={v} onChange={setV} fileOptional />
+      <div className="mt-3 grid gap-3">
+        <TextAreaField label="Note (optional)" name="pay-edit-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} />
+        {checked && (
+          <TextAreaField label="Reason for the correction *" name="pay-edit-reason" value={reason} onChange={(e) => setReason(e.target.value)}
+            rows={2} maxLength={1000} placeholder="e.g. Salesperson typed 5,000 instead of 50,000" />
+        )}
+      </div>
+      {error && <div className="mt-3"><Alert>{error}</Alert></div>}
+    </Modal>
+  );
+}
+
+type PayValue = { file: File | null; amount: string; mode: string; paid_on: string; reference: string; read?: ProofRead | null };
+
+export function PaymentFields({ value, onChange, fileOptional = false }: {
+  value: PayValue;
+  onChange: (v: PayValue) => void;
+  /** v2.14: editing — keep the current proof unless a new one is chosen */
+  fileOptional?: boolean;
+}) {
+  const [reading, setReading] = useState(false);
+  const needsRef = !["cash", "other"].includes(value.mode);
+
+  // v2.35: the CRM reads the UTR / reference / cheque number from the proof; the salesperson can correct it
+  async function pick(file: File | null) {
+    const next: PayValue = { ...value, file, read: null };
+    onChange(next);
+    if (!file || !needsRef) return;
+    setReading(true);
+    try {
+      const r = await ordersService.readProof(file);
+      onChange({
+        ...next, read: r,
+        reference: r.reference && !next.reference.trim() ? r.reference : next.reference,
+        amount: !next.amount && r.amount ? String(r.amount) : next.amount,
+        paid_on: r.date && r.date <= todayISO() && next.paid_on === todayISO() ? r.date : next.paid_on,
+      });
+    } catch {
+      onChange({ ...next, read: { status: "failed", reference: null, message: "The proof couldn't be read — type the number." } });
+    } finally {
+      setReading(false);
+    }
+  }
+
+  const r = value.read;
+  const amountDiffers = r?.amount && value.amount && Math.abs(Number(value.amount) - r.amount) > 0.5;
+  return (
+    <div className="grid gap-3 sm:grid-cols-2">
+      <div className="sm:col-span-2">
+        <label className="mb-1 block text-sm font-medium text-slate-700">
+          {fileOptional ? "New proof (optional — the current one is kept otherwise)" : "Payment proof *"}{" "}
+          <span className="font-normal text-slate-500">(photo / screenshot / PDF)</span>
+        </label>
+        <input type="file" accept="image/*,application/pdf" onChange={(e) => void pick(e.target.files?.[0] ?? null)}
+          className="block w-full text-sm file:mr-3 file:rounded-lg file:border-0 file:bg-navy-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-navy-800" />
+        {reading && <p className="mt-1.5 text-xs text-slate-500">Reading the proof…</p>}
+        {!reading && r && needsRef && (
+          <p className={cx("mt-1.5 rounded-md px-2 py-1 text-xs",
+            r.status === "found" ? "bg-emerald-50 text-emerald-800" : r.status === "none" ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-600")}>
+            {r.status === "found" && <>Read from the proof: <b>{r.reference}</b> — check it below and correct it if needed.</>}
+            {r.status === "none" && <>No UTR / reference number found in this proof. If you save it like this it is recorded as <b>without proof</b>, and only the Boss or Accounts can verify it.</>}
+            {r.status === "failed" && <>{r.message ?? "The proof couldn't be read."} Type the number yourself.</>}
+          </p>
+        )}
+      </div>
+      <Field label="Amount received (₹) *" name="pay-amount" type="number" min={1} step="0.01" value={value.amount} onChange={(e) => onChange({ ...value, amount: e.target.value })}
+        hint={amountDiffers ? `The proof shows ₹${r!.amount!.toLocaleString("en-IN")} — check the amount.` : undefined} />
+      <SelectField label="Paid by *" name="pay-mode" value={value.mode} onChange={(v) => onChange({ ...value, mode: v })}
+        options={PAYMENT_MODES.map(([k, l]) => ({ value: k, label: l }))} />
+      <Field label="Payment date *" name="pay-date" type="date" max={todayISO()} value={value.paid_on} onChange={(e) => onChange({ ...value, paid_on: e.target.value })} />
+      <Field
+        label={!needsRef ? "Receipt no. (optional)" : value.mode === "cheque" ? "Cheque no." : "UTR / UPI Ref No."}
+        name="pay-ref" value={value.reference} onChange={(e) => onChange({ ...value, reference: e.target.value })} maxLength={80}
+        hint={!needsRef ? undefined : value.mode === "cheque"
+          ? "Read from the cheque photo. A cheque counts only after the Boss or Accounts verify it."
+          : "Read from the screenshot automatically — correct it if it's wrong (PhonePe: the UTR, not the T… ID)."}
+      />
+    </div>
+  );
+}
+
+/** Can this payment be saved? A UTR / reference is needed unless the proof was read and has none (without proof). */
+export function payReady(v: PayValue): boolean {
+  if (!v.file || !(Number(v.amount) > 0) || !v.paid_on) return false;
+  if (["cash", "other"].includes(v.mode)) return true;
+  return v.reference.replace(/[^0-9a-z]/gi, "").length >= 6 || v.read?.status === "none";
+}
+
+export const emptyPayment = (): PayValue => ({ file: null, amount: "", mode: "upi", paid_on: todayISO(), reference: "", read: null });
+
+/** v2.43: the Boss says which payment this is (advance / 2nd / final). */
+const CHECKPOINT_CHOICES = [{ value: "advance", label: "Advance" }, { value: "second", label: "2nd payment (50%)" }, { value: "final", label: "Final payment" }];
+
+function AddPayment({ orderId, balance, choose, onClose, onSaved }: {
+  orderId: number; balance: string | number | null; choose: string | null; onClose: () => void; onSaved: (s: PaymentSummary) => void;
+}) {
+  const [v, setV] = useState(emptyPayment());
+  const [cp, setCp] = useState(choose && ["advance", "second", "final"].includes(choose) ? choose : "advance");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    if (!v.file) return;
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await ordersService.addPayment(orderId, { file: v.file, amount: v.amount, mode: v.mode, paid_on: v.paid_on, reference: v.reference.trim() || undefined, note: note.trim() || undefined, checkpoint: choose !== null ? cp : undefined }));
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title="Add payment proof"
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button onClick={() => void save()} loading={busy}
+          disabled={!payReady(v)}>
+          Save proof
+        </Button>
+      </>}>
+      {balance !== null && balance !== undefined && (Number(balance) < 0
+        ? <p className="mb-3 text-sm text-slate-600">Already received <b>{rupee(String(-Number(balance)))}</b> more than the order amount.</p>
+        : <p className="mb-3 text-sm text-slate-600">Balance on this order: <b>{rupee(balance)}</b> <span className="text-xs text-slate-400">(a bigger amount is allowed)</span></p>)}
+      {choose !== null && (
+        <div className="mb-3"><SelectField label="This payment is" name="pay-cp" value={cp} onChange={setCp} options={CHECKPOINT_CHOICES} /></div>
+      )}
+      <PaymentFields value={v} onChange={setV} />
+      <div className="mt-3">
+        <TextAreaField label="Note (optional)" name="pay-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} />
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        The UTR / reference number is read from the proof. UPI and bank payments are confirmed automatically when the bank
+        statement is uploaded; cheques, cash and proofs without a reference number are checked by the Boss or Accounts.
+        A wrong entry can be fixed with Edit, or removed with Delete (a reason is recorded on the order timeline).
+      </p>
+      {error && <div className="mt-3"><Alert>{error}</Alert></div>}
+    </Modal>
+  );
+}
+
+
+/** v2.27 (temporary): record a payment with no proof so a stuck order can move on. */
+function NoProofPayment({ orderId, balance, choose, onClose, onSaved }: {
+  orderId: number; balance: string | null; choose: string | null; onClose: () => void; onSaved: () => void;
+}) {
+  const [cp, setCp] = useState(choose && ["advance", "second", "final"].includes(choose) ? choose : "advance");
+  const [amount, setAmount] = useState(balance && Number(balance) > 0 ? String(Number(balance)) : "");
+  const [mode, setMode] = useState("cash");
+  const [paidOn, setPaidOn] = useState(todayISO());
+  const [reference, setReference] = useState("");
+  const [reason, setReason] = useState("");
+  const [sure, setSure] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    try {
+      await ordersService.addPaymentNoProof(orderId, { amount, mode, paid_on: paidOn, reference: reference.trim(), reason: reason.trim(), checkpoint: choose !== null ? cp : undefined });
+      onSaved();
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open title="Record payment without proof" onClose={onClose}
+      footer={<><Button variant="secondary" onClick={onClose}>Cancel</Button>
+        <Button variant="danger" loading={busy} disabled={!sure || !amount || reason.trim().length < 3} onClick={() => void save()}>Pass without proof</Button></>}>
+      <div className="space-y-4">
+        <Alert tone="amber">
+          This payment has <b>no proof</b> and is counted as verified straight away so the order can move on.
+          It stays marked &quot;No proof&quot; on the order and in the history with your name.
+        </Alert>
+        {error && <Alert>{error}</Alert>}
+        {choose !== null && <SelectField label="This payment is" name="np-cp" value={cp} onChange={setCp} options={CHECKPOINT_CHOICES} />}
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Amount received (₹)" name="np-amount" type="number" min={1} step="0.01" value={amount} onChange={(e) => setAmount(e.target.value)} voice={false} />
+          <Field label="Date paid" name="np-date" type="date" max={todayISO()} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} voice={false} />
+          <SelectField label="Paid by" name="np-mode" value={mode} onChange={setMode} options={PAYMENT_MODES.map(([k, l]) => ({ value: k, label: l }))} />
+          <Field label="Reference (optional)" name="np-ref" value={reference} onChange={(e) => setReference(e.target.value)} voice={false} />
+        </div>
+        <TextAreaField label="Why is there no proof? *" name="np-reason" rows={2} value={reason} onChange={(e) => setReason(e.target.value)}
+          placeholder="e.g. Old order, proof not available" maxLength={500} />
+        <label className="flex items-start gap-2 text-sm text-slate-700">
+          <input type="checkbox" className="mt-0.5" checked={sure} onChange={(e) => setSure(e.target.checked)} />
+          I confirm this money was received. I am responsible for passing it without proof.
+        </label>
+      </div>
+    </Modal>
+  );
+}

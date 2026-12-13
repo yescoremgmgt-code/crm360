@@ -1,0 +1,51 @@
+# ===================== Yes Print CRM 360 - files that must NEVER go to GitHub =====================
+
+# --- Secrets (passwords, keys) ---
+.env
+.env.*
+backend/.env
+frontend/.env.local
+secrets/
+*.pem
+*.key
+*.keystore
+*.jks
+crm-upload/
+
+# --- Client data, backups, logs ---
+storage/*
+!storage/.gitkeep
+backups/*
+!backups/.gitkeep
+logs/
+*.log
+*.dump
+new-logins-*.xlsx
+
+# --- Per-PC settings ---
+scripts/autostart-paths.json
+scripts/vps/vps.json
+
+# --- Python ---
+__pycache__/
+*.pyc
+.venv/
+venv/
+.pytest_cache/
+
+# --- Node / Next.js (rebuilt on the server) ---
+node_modules/
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# --- Downloaded update zips ---
+*.zip
+
+# --- Windows / editors ---
+Thumbs.db
+desktop.ini
+.DS_Store
+.vscode/
+.idea/

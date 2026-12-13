@@ -1,0 +1,522 @@
+"use client";
+
+import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw } from "lucide-react";
+import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+
+import { ProtectedDesign } from "@/components/orders/DesignViewer";
+import { Alert, Badge, Button, Card, cx, Field, SelectField, TextAreaField } from "@/components/ui";
+import { errorMessage } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
+import { formatDate } from "@/lib/taskMeta";
+import { fmtQty, paperStockService, type PaperType } from "@/services/paperStock";
+import {
+  ordersService,
+  vendorsService,
+  type Order,
+  type ProcessRow,
+  type ProcessUpdate,
+  type ProductionOverview,
+  type Vendor,
+} from "@/services/orders";
+
+const PRODUCTION_STAGES = ["plate", "production", "packaging", "dispatch", "completed"];
+
+/** Blueprint stages 6–10: plate, then printing & paper, lamination, creasing, die cutting, pocklet & clipping. */
+export function ProductionPanel({ order, onOrder }: { order: Order; onOrder: (o: Order) => void }) {
+  const [data, setData] = useState<ProductionOverview | null>(null);
+  const [vendors, setVendors] = useState<Vendor[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const relevant = PRODUCTION_STAGES.includes(order.stage);
+
+  const load = useCallback(() => {
+    if (!relevant) return;
+    ordersService.production(order.id).then(setData).catch((e) => setError(errorMessage(e)));
+  }, [order.id, relevant]);
+  useEffect(load, [load, order.stage, order.stage_status]);
+  useEffect(() => {
+    if (relevant) vendorsService.list().then(setVendors).catch(() => undefined);
+  }, [relevant]);
+
+  if (!relevant) return null;
+
+  async function refreshOrder() {
+    try {
+      onOrder(await ordersService.get(order.id));
+    } catch {
+      /* the panel still shows the latest data */
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      {error && <Alert>{error}</Alert>}
+      {data && (
+        <PlateCard
+          order={order}
+          data={data}
+          vendors={vendors.filter((v) => v.services.includes("plate"))}
+          onDone={(o) => {
+            onOrder(o);
+            load();
+          }}
+        />
+      )}
+      {data && data.processes.length > 0 && (
+        <Card className="p-5">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+              <Factory className="h-4 w-4 text-slate-400" aria-hidden /> Production
+            </h2>
+            <span className="text-sm text-slate-500">
+              {data.processes.filter((p) => p.finished).length} of {data.processes.length} steps finished
+              {data.completed_at && <> · completed {formatDateTime(data.completed_at)}</>}
+            </span>
+          </div>
+          <ol className="space-y-3">
+            {data.processes.map((p, i) => (
+              <ProcessCard
+                key={p.process}
+                index={i + 1}
+                order={order}
+                row={p}
+                vendors={p.service ? vendors.filter((v) => v.services.includes(p.service!)
+                  || (p.process === "paper" && v.services.includes("printing"))) : []}
+                onSaved={(next) => {
+                  setData(next);
+                  void refreshOrder();
+                }}
+              />
+            ))}
+          </ol>
+        </Card>
+      )}
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------------- plate
+
+/** Today's date on this device (YYYY-MM-DD), used as the default "sent to vendor" date. */
+function todayIso(): string {
+  return new Date().toLocaleDateString("en-CA");
+}
+
+function PlateCard({ order, data, vendors, onDone }: { order: Order; data: ProductionOverview; vendors: Vendor[]; onDone: (o: Order) => void }) {
+  const [vendor, setVendor] = useState(data.plate.vendor_id ? String(data.plate.vendor_id) : "");
+  const [sentOn, setSentOn] = useState(data.plate.vendor_sent_on ?? todayIso()); // v2.32
+  const [remarks, setRemarks] = useState("");
+  const [busy, setBusy] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const current = data.plate.status ?? "pending";
+  const idx = data.plate_statuses.findIndex((s) => s.key === current);
+
+  async function go(status: string) {
+    setBusy(status);
+    setError(null);
+    try {
+      onDone(await ordersService.setPlate(order.id, status, vendor ? Number(vendor) : null, remarks.trim(),
+        vendor && status !== "pending" ? sentOn : null));
+      setRemarks("");
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  }
+
+  return (
+    <Card className="p-5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-slate-900">
+          <Layers className="h-4 w-4 text-slate-400" aria-hidden /> Plate
+        </h2>
+        <Badge tone={current === "sent" ? "green" : current === "in_process" ? "blue" : "amber"}>{data.plate.status_label}</Badge>
+      </div>
+      <dl className="mb-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+        {data.plate.vendor_name && <Item k="Plate vendor" v={data.plate.vendor_name} />}
+        {data.plate.vendor_sent_on && <Item k="Sent to plate vendor on" v={formatDate(data.plate.vendor_sent_on)} />}
+        {data.plate.started_at && <Item k="Started" v={formatDateTime(data.plate.started_at)} />}
+        {data.plate.sent_at && <Item k="Plate sent" v={formatDateTime(data.plate.sent_at)} />}
+        {data.plate.by && <Item k="Updated by" v={data.plate.by.full_name} />}
+        {data.plate.remarks && <Item k="Remarks" v={data.plate.remarks} wide />}
+      </dl>
+      {order.stage === "plate" && (order.approved_designs?.length ? (
+        // v2.28: the approved design of each product
+        <div className="mb-3 space-y-3">
+          {order.approved_designs.map((d) => (
+            <div key={`${d.item_id}-${d.version_id}`}>
+              <div className="mb-1 text-xs font-medium text-slate-500">Approved design{order.approved_designs!.length > 1 ? ` — ${d.label}` : ""}
+                {(d.files?.length ?? 0) > 1 ? ` · ${d.files!.length} files` : ""}</div>
+              <div className="space-y-2">
+                {(d.files?.length ? d.files : [null]).map((f, i) => (
+                  <ProtectedDesign key={f?.id ?? i} orderId={order.id} versionId={d.version_id} fileId={f?.id} orderCode={order.order_code}
+                    isPdf={f?.content_type === "application/pdf"} maxHeight={360} />
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : order.approved_version_id ? (
+        <div className="mb-3">
+          <div className="mb-1 text-xs font-medium text-slate-500">Approved design</div>
+          <ProtectedDesign orderId={order.id} versionId={order.approved_version_id} orderCode={order.order_code} maxHeight={360} />
+        </div>
+      ) : null)}
+      {error && <div className="mb-2"><Alert>{error}</Alert></div>}
+      {order.can.plate && (
+        <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+          {vendors.length > 0 && (
+            <SelectField
+              label="Plate vendor (optional)"
+              name="plate-vendor"
+              value={vendor}
+              onChange={setVendor}
+              options={[{ value: "", label: "— In-house / none —" }, ...vendors.map((v) => ({ value: String(v.id), label: v.name }))]}
+            />
+          )}
+          {vendor && (
+            <Field label="Sent to plate vendor on" name="plate-sent-on" type="date" value={sentOn} max={todayIso()}
+              onChange={(e) => setSentOn(e.target.value)} hint="Today by default. For an old job, choose the day it actually went to the vendor." />
+          )}
+          <TextAreaField label="Remarks" name="plate-remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} maxLength={2000} rows={2} />
+          <div className="flex flex-wrap justify-end gap-2">
+            {current === "in_process" && vendor && sentOn !== (data.plate.vendor_sent_on ?? "") && (
+              <Button variant="secondary" loading={busy === "in_process"} disabled={!!busy} onClick={() => go("in_process")}>Save sent date</Button>
+            )}
+            {data.plate_statuses.slice(Math.max(idx, 0) + 1).map((s) => (
+              <Button key={s.key} variant={s.key === "sent" ? "primary" : "secondary"} loading={busy === s.key} disabled={!!busy} onClick={() => go(s.key)}>
+                {s.key === "sent" ? "Mark plate sent → start printing" : `Mark ${s.label.toLowerCase()}`}
+              </Button>
+            ))}
+          </div>
+        </div>
+      )}
+      {!order.can.plate && order.stage === "plate" && (
+        <p className="text-sm text-slate-500">Waiting for Lallan Sir to process and send the plate. Printing opens after that.</p>
+      )}
+    </Card>
+  );
+}
+
+// ----------------------------------------------------------------------------- processes
+
+const QTY_FIELDS: Record<string, [keyof ProcessRow, string][]> = {
+  printing: [["quantity_done", "Printed quantity"]],
+  paper: [["quantity_received", "Received quantity"]],
+  lamination: [["quantity_sent", "Sent"], ["quantity_received", "Received back"]],
+  creasing: [["quantity_sent", "Sent"], ["quantity_done", "Creased"]],
+  die_cutting: [["quantity_sent", "Sent"], ["quantity_done", "Die cut"], ["quantity_received", "Material received"]],
+  pocklet_clipping: [["quantity_done", "Processed"], ["quantity_rejected", "Rejected / damaged"]],
+};
+const DATE_FIELDS: [keyof ProcessRow, string][] = [
+  ["started_on", "Start date"],
+  ["sent_on", "Sent to vendor on"],
+  ["completed_on", "Completed date"],
+  ["received_on", "Received date"],
+  ["expected_on", "Expected back on"],
+];
+const DETAILS: Record<string, [string, string][]> = {
+  paper: [["paper_type", "Paper type"], ["required_qty", "Paper quantity"], ["gsm", "GSM"], ["size", "Size"], ["arranged_qty", "Arranged quantity"]],
+  lamination: [["lamination_type", "Lamination type"]],
+};
+
+function ProcessCard({ index, order, row, vendors, onSaved }: {
+  index: number;
+  order: Order;
+  row: ProcessRow;
+  vendors: Vendor[];
+  onSaved: (d: ProductionOverview) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const skipped = row.status === "not_required";
+  const tone = row.finished ? (skipped ? "slate" : "green") : row.status === "shortage" ? "red" : row.status === "pending" ? "amber" : "blue";
+
+  return (
+    <li className={cx("rounded-lg border p-3", row.finished ? "border-slate-200 bg-slate-50/60" : "border-slate-200")}>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={cx("flex h-6 w-6 items-center justify-center rounded-full text-xs font-semibold", row.finished ? "bg-emerald-600 text-white" : "bg-slate-200 text-slate-700")}>
+          {row.finished && !skipped ? <CheckCircle2 className="h-4 w-4" aria-hidden /> : index}
+        </span>
+        <span className="font-semibold text-slate-900">{row.label}</span>
+        <Badge tone={tone}>{row.status_label}</Badge>
+        {row.blocked_by && !row.finished && (
+          <span className="inline-flex items-center gap-1 text-xs text-slate-500">
+            <Lock className="h-3 w-3" aria-hidden /> waits for {row.blocked_by}
+          </span>
+        )}
+        <div className="ml-auto flex gap-2">
+          {row.can_update && !skipped && (
+            <Button variant={open ? "ghost" : "secondary"} onClick={() => setOpen(!open)}>
+              {open ? "Close" : "Update"}
+            </Button>
+          )}
+        </div>
+      </div>
+      <Summary row={row} />
+      {open && row.can_update && !skipped && (
+        <ProcessForm order={order} row={row} vendors={vendors} onSaved={(d) => {
+          onSaved(d);
+          setOpen(false);
+        }} />
+      )}
+      {(row.can_skip || (skipped && row.can_update)) && <SkipControls order={order} row={row} onSaved={onSaved} />}
+    </li>
+  );
+}
+
+function Summary({ row }: { row: ProcessRow }) {
+  const bits: [string, string][] = [];
+  if (row.vendor_name) bits.push(["Vendor", row.vendor_name + (row.vendor_contact ? ` (${row.vendor_contact})` : "")]);
+  if (row.assigned_to) bits.push(["Person / team", row.assigned_to]);
+  for (const [k, label] of QTY_FIELDS[row.process] ?? []) {
+    const v = row[k];
+    if (v !== null && v !== undefined) bits.push([label, Number(v).toLocaleString("en-IN")]);
+  }
+  for (const [k, label] of DATE_FIELDS) {
+    const v = row[k] as string | null;
+    if (v) bits.push([label, formatDate(v)]);
+  }
+  for (const [k, label] of DETAILS[row.process] ?? []) if (row.details[k]) bits.push([label, row.details[k]]);
+  if (bits.length === 0 && !row.remarks) return null;
+  return (
+    <div className="mt-2 pl-8 text-sm">
+      {bits.length > 0 && (
+        <dl className="flex flex-wrap gap-x-5 gap-y-1">
+          {bits.map(([k, v]) => (
+            <div key={k}>
+              <dt className="inline text-slate-500">{k}: </dt>
+              <dd className="inline text-slate-900">{v}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {row.remarks && <p className="mt-1 text-slate-700">“{row.remarks}”</p>}
+      {row.updated_by && (
+        <p className="mt-0.5 flex items-center gap-1 text-xs text-slate-400">
+          <Clock className="h-3 w-3" aria-hidden /> {row.updated_by.full_name}, {formatDateTime(row.updated_at)}
+        </p>
+      )}
+    </div>
+  );
+}
+
+function ProcessForm({ order, row, vendors, onSaved }: { order: Order; row: ProcessRow; vendors: Vendor[]; onSaved: (d: ProductionOverview) => void }) {
+  const currentIdx = row.statuses.findIndex((s) => s.key === row.status);
+  const choices = row.statuses.filter((s, i) => i >= currentIdx || (row.process === "paper" && (s.key === "shortage" || row.status === "shortage")));
+  const [status, setStatus] = useState(row.status);
+  const [vendor, setVendor] = useState(row.vendor_id ? String(row.vendor_id) : "");
+  const [contact, setContact] = useState(row.vendor_contact ?? "");
+  const [assigned, setAssigned] = useState(row.assigned_to ?? "");
+  const [qty, setQty] = useState<Record<string, string>>(() =>
+    Object.fromEntries((QTY_FIELDS[row.process] ?? []).map(([k]) => [k, row[k] === null ? "" : String(row[k])])),
+  );
+  const [dates, setDates] = useState<Record<string, string>>(() =>
+    Object.fromEntries(DATE_FIELDS.map(([k]) => [k, (row[k] as string | null) ?? ""])),
+  );
+  const [details, setDetails] = useState<Record<string, string>>(() => ({ ...row.details }));
+  const [remarks, setRemarks] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setBusy(true);
+    setError(null);
+    const body: ProcessUpdate = {};
+    if (status !== row.status) body.status = status;
+    if (row.service && vendor !== (row.vendor_id ? String(row.vendor_id) : "")) body.vendor_id = vendor ? Number(vendor) : null;
+    if (row.service && contact !== (row.vendor_contact ?? "")) body.vendor_contact = contact || null;
+    if (!row.service && assigned !== (row.assigned_to ?? "")) body.assigned_to = assigned || null;
+    for (const [k] of QTY_FIELDS[row.process] ?? []) {
+      const before = row[k] === null ? "" : String(row[k]);
+      if (qty[k as string] !== before) (body as Record<string, unknown>)[k as string] = qty[k as string] === "" ? null : Number(qty[k as string]);
+    }
+    for (const [k] of DATE_FIELDS) {
+      const before = (row[k] as string | null) ?? "";
+      if (dates[k as string] !== before) (body as Record<string, unknown>)[k as string] = dates[k as string] || null;
+    }
+    const changedDetails: Record<string, string | null> = {};
+    // v2.33: Paper Arrangement only asks for paper type (from the list) and quantity
+    const detailKeys = row.process === "paper" ? ["paper_type_id", "required_qty"] : (DETAILS[row.process] ?? []).map(([k]) => k);
+    for (const k of detailKeys) if ((details[k] ?? "") !== (row.details[k] ?? "")) changedDetails[k] = details[k] || null;
+    if (Object.keys(changedDetails).length) body.details = changedDetails;
+    if (remarks.trim()) body.remarks = remarks.trim();
+    try {
+      onSaved(await ordersService.updateProcess(order.id, row.process, body));
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
+  const showDates = DATE_FIELDS.filter(([k]) =>
+    k === "expected_on" ? !!row.service
+    // v2.32: every vendor step shows "Sent to vendor on" (paper comes from a supplier, so not there)
+    : k === "sent_on" && row.service && row.process !== "paper" ? true
+    : row.process === "pocklet_clipping" || row.process === "printing" ? k === "started_on" || k === "completed_on"
+      : row.process === "paper" ? k === "started_on" || k === "received_on"
+        : row.process === "creasing" ? k !== "received_on" : true,
+  );
+
+  return (
+    <div className="mt-3 space-y-3 rounded-lg border border-slate-200 bg-white p-3">
+      {error && <Alert>{error}</Alert>}
+      {row.blocked_by && (
+        <Alert tone="amber">You can assign the vendor now; work can start after {row.blocked_by} is finished.</Alert>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        <SelectField label="Status" name={`${row.process}-status`} value={status}
+          onChange={(v) => {
+            setStatus(v);
+            // v2.32: reaching "vendor assigned" / "sent" fills today's date, which can be changed to the real day
+            if ((v === "vendor_assigned" || v === "sent") && row.service && row.process !== "paper" && !dates.sent_on) {
+              setDates((p) => ({ ...p, sent_on: todayIso() }));
+            }
+          }}
+          options={choices.map((s) => ({ value: s.key, label: s.label }))} />
+        {row.service ? (
+          <SelectField
+            label="Vendor"
+            name={`${row.process}-vendor`}
+            value={vendor}
+            onChange={setVendor}
+            options={[{ value: "", label: vendors.length ? "— Choose —" : "— No vendors listed for this service —" }, ...vendors.map((v) => ({ value: String(v.id), label: v.name }))]}
+          />
+        ) : (
+          <Field label="Person / team" name={`${row.process}-assigned`} value={assigned} onChange={(e) => setAssigned(e.target.value)} maxLength={160} />
+        )}
+        {row.service && (
+          <Field label="Vendor contact (optional)" name={`${row.process}-contact`} value={contact} onChange={(e) => setContact(e.target.value)} maxLength={160} hint="Filled from the vendor list if empty." />
+        )}
+        {(QTY_FIELDS[row.process] ?? []).map(([k, label]) => (
+          <Field key={k as string} label={label} name={`${row.process}-${k as string}`} type="number" min={0} value={qty[k as string]} onChange={(e) => setQty((p) => ({ ...p, [k as string]: e.target.value }))} />
+        ))}
+        {row.process === "paper" ? (
+          <PaperStockFields order={order} vendorId={vendor ? Number(vendor) : null} details={details} setDetails={setDetails} />
+        ) : (DETAILS[row.process] ?? []).map(([k, label]) => (
+          <Field key={k} label={label} name={`${row.process}-${k}`} value={details[k] ?? ""} onChange={(e) => setDetails((p) => ({ ...p, [k]: e.target.value }))} maxLength={120} />
+        ))}
+        {showDates.map(([k, label]) => (
+          <Field key={k as string} label={label} name={`${row.process}-${k as string}`} type="date" value={dates[k as string]}
+            max={k === "expected_on" ? undefined : todayIso()}
+            hint={k === "sent_on" ? "Today by default. For an old job, choose the day it actually went to the vendor." : undefined}
+            onChange={(e) => setDates((p) => ({ ...p, [k as string]: e.target.value }))} />
+        ))}
+      </div>
+      <TextAreaField label="Remarks" name={`${row.process}-remarks`} value={remarks} onChange={(e) => setRemarks(e.target.value)} maxLength={2000} rows={2} hint="Dates fill in automatically when a status is reached, unless you set them." />
+      <div className="flex justify-end">
+        <Button onClick={save} loading={busy}>Save {row.label.toLowerCase()}</Button>
+      </div>
+    </div>
+  );
+}
+
+function SkipControls({ order, row, onSaved }: { order: Order; row: ProcessRow; onSaved: (d: ProductionOverview) => void }) {
+  const [asking, setAsking] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(fn: () => Promise<ProductionOverview>) {
+    setBusy(true);
+    setError(null);
+    try {
+      onSaved(await fn());
+      setAsking(false);
+      setReason("");
+    } catch (e) {
+      setError(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (row.status === "not_required") {
+    return (
+      <div className="mt-2 pl-8">
+        {error && <Alert>{error}</Alert>}
+        <Button variant="ghost" loading={busy} onClick={() => run(() => ordersService.reopenProcess(order.id, row.process))}>
+          <RotateCcw className="h-4 w-4" aria-hidden /> It is needed after all
+        </Button>
+      </div>
+    );
+  }
+  if (!["pending", "vendor_assigned", "shortage"].includes(row.status)) return null;
+  return (
+    <div className="mt-2 pl-8">
+      {error && <Alert>{error}</Alert>}
+      {asking ? (
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="min-w-56 flex-1">
+            <Field label="Why is this step not needed?" name={`${row.process}-skip`} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} />
+          </div>
+          <Button variant="secondary" onClick={() => setAsking(false)}>Back</Button>
+          <Button loading={busy} disabled={reason.trim().length < 3} onClick={() => run(() => ordersService.skipProcess(order.id, row.process, reason.trim()))}>
+            Mark not required
+          </Button>
+        </div>
+      ) : (
+        <button className="text-xs font-medium text-slate-500 hover:text-slate-800 hover:underline" onClick={() => setAsking(true)}>
+          Not required for this order?
+        </button>
+      )}
+    </div>
+  );
+}
+
+function Item({ k, v, wide }: { k: string; v: string; wide?: boolean }) {
+  return (
+    <div className={wide ? "sm:col-span-2" : undefined}>
+      <dt className="text-xs text-slate-500">{k}</dt>
+      <dd className="text-slate-900">{v}</dd>
+    </div>
+  );
+}
+
+
+// ----------------------------------------------------------------------------- v2.33: paper from the vendor's stock
+
+function PaperStockFields({ order, vendorId, details, setDetails }: {
+  order: Order; vendorId: number | null; details: Record<string, string>;
+  setDetails: Dispatch<SetStateAction<Record<string, string>>>;
+}) {
+  const [types, setTypes] = useState<PaperType[] | null>(null);
+  const [avail, setAvail] = useState<number | null>(null);
+  const typeId = details.paper_type_id ? Number(details.paper_type_id) : null;
+  const need = details.required_qty ? Number(details.required_qty) : 0;
+
+  useEffect(() => {
+    paperStockService.types().then(setTypes).catch(() => setTypes([]));
+  }, []);
+  useEffect(() => {
+    setAvail(null);
+    if (!vendorId || !typeId) return;
+    paperStockService.available(vendorId, typeId, order.id).then((r) => setAvail(r.available)).catch(() => undefined);
+  }, [vendorId, typeId, order.id]);
+
+  const asked = [order.paper_type, order.gsm && `${order.gsm} GSM`, order.paper_size].filter(Boolean).join(" · ");
+  const after = avail !== null ? avail - (Number.isFinite(need) ? need : 0) : null;
+  return (
+    <>
+      <div className="sm:col-span-2">
+        <SelectField label="Paper type" name="paper-type" value={details.paper_type_id ?? ""}
+          onChange={(v) => setDetails((p) => ({ ...p, paper_type_id: v }))}
+          options={[{ value: "", label: types === null ? "Loading…" : types.length ? "— Choose paper —" : "— No paper types yet (add them in Paper Stock) —" },
+            ...(types ?? []).map((t) => ({ value: String(t.id), label: t.name }))]} />
+        {asked && <p className="mt-1 text-xs text-slate-500">Order says: {asked}</p>}
+      </div>
+      <Field label="Paper quantity" name="paper-qty" type="number" min={0} step="any" value={details.required_qty ?? ""}
+        onChange={(e) => setDetails((p) => ({ ...p, required_qty: e.target.value }))}
+        hint="Taken from the selected vendor's paper stock when you save." />
+      <div className="self-end pb-2 text-sm">
+        {!vendorId || !typeId ? <span className="text-slate-400">Choose the vendor and paper to see their stock.</span>
+          : avail === null ? <span className="text-slate-400">Checking stock…</span> : (
+            <span>
+              Vendor has <b>{fmtQty(avail)}</b>
+              {need > 0 && <> · after this order <b className={cx(after !== null && after < 0 ? "text-red-600" : "text-emerald-700")}>{fmtQty(after)}</b></>}
+              {after !== null && after < 0 && <span className="block text-xs text-red-600">Not enough stock — it will go below zero and the Boss and Paper team will be told.</span>}
+            </span>
+          )}
+      </div>
+    </>
+  );
+}

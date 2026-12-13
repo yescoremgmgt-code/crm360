@@ -1,0 +1,553 @@
+"""Sales orders Phase O3 — blueprint stages 6–10.
+
+Stage 6   Plate (Lallan Sir): Pending → Plate in Process → Plate Sent. Printing opens only after "Plate Sent".
+Stage 7   Printing (vendor, dates, quantity) and Paper arrangement (type, GSM, size, quantities, supplier), side by side.
+Stage 8   Lamination (vendor, type, quantity, sent/received dates).
+Stage 9   Creasing and Die cutting — separate vendors, dates and quantities.
+Stage 10  Pocklet & Clipping (person/team, dates, processed and rejected quantities).
+When every process is finished (or marked "not required"), the order moves to Packaging.
+
+Each department can only update its own process (server-side), in order, and every change is
+written to the order timeline with old → new values.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.models import OrderProcess, SalesOrder, User, Vendor
+from app.services import orders as base
+from app.services.errors import ForbiddenError, NotFoundError, ServiceError
+
+PLATE_STATUSES = {"pending": "Pending", "in_process": "Plate in Process", "sent": "Plate Sent"}
+
+# key: label, work role that updates it, vendor service, statuses (in order), finished status
+PROCESSES: dict[str, dict] = {
+    "printing": {
+        "label": "Printing", "role": "printing", "service": "printing",
+        "statuses": {"pending": "Pending", "vendor_assigned": "Vendor Assigned", "in_progress": "Printing In Progress",
+                     "completed": "Printing Completed"},
+        "done": "completed", "skippable": False, "after": [],
+    },
+    "paper": {
+        "label": "Paper arrangement", "role": "paper", "service": "paper",
+        "statuses": {"pending": "Paper Pending", "arranged": "Paper Arranged", "received": "Paper Received",
+                     "shortage": "Paper Shortage / Issue"},
+        "done": "received", "skippable": True, "after": [],
+    },
+    "lamination": {
+        "label": "Lamination", "role": "lamination", "service": "lamination",
+        "statuses": {"pending": "Pending", "vendor_assigned": "Vendor Assigned", "sent": "Sent for Lamination",
+                     "in_progress": "Lamination In Progress", "completed": "Lamination Completed",
+                     "received": "Received Back"},
+        "done": "received", "skippable": True, "after": ["printing"],
+    },
+    "creasing": {
+        "label": "Creasing", "role": "creasing_diecut", "service": "creasing",
+        "statuses": {"pending": "Pending", "vendor_assigned": "Vendor Assigned", "sent": "Sent for Creasing",
+                     "completed": "Creasing Completed"},
+        "done": "completed", "skippable": True, "after": ["lamination"],
+    },
+    "die_cutting": {
+        "label": "Die cutting", "role": "creasing_diecut", "service": "die_cutting",
+        "statuses": {"pending": "Pending", "vendor_assigned": "Vendor Assigned", "sent": "Sent for Die Cutting",
+                     "completed": "Die Cutting Completed", "received": "Material Received"},
+        "done": "received", "skippable": True, "after": ["creasing"],
+    },
+    "pocklet_clipping": {
+        "label": "Pocklet & clipping", "role": "pocklet_clipping", "service": None,
+        "statuses": {"pending": "Pending", "in_progress": "In Progress", "completed": "Completed"},
+        "done": "completed", "skippable": True, "after": ["die_cutting"],
+    },
+}
+NOT_REQUIRED = "not_required"
+PLANNING = {"pending", "vendor_assigned"}  # allowed before earlier steps finish
+PRODUCTION_ROLES = {"plate", "printing", "paper", "lamination", "creasing_diecut", "pocklet_clipping"}
+PRODUCTION_STAGES = {"plate", "production", "packaging", "dispatch", "completed"}
+
+FIELD_LABELS = {
+    "status": "Status",
+    "vendor_name": "Vendor",
+    "vendor_contact": "Vendor contact",
+    "assigned_to": "Person / team",
+    "quantity_sent": "Quantity sent",
+    "quantity_received": "Quantity received",
+    "quantity_done": "Quantity done",
+    "quantity_rejected": "Rejected / damaged",
+    "started_on": "Start date",
+    "sent_on": "Sent to vendor on",
+    "completed_on": "Completed date",
+    "received_on": "Received date",
+    "expected_on": "Expected back on",
+    "remarks": "Remarks",
+}
+DETAIL_LABELS = {
+    "paper_type": "Paper type", "gsm": "GSM", "size": "Size", "required_qty": "Required quantity",
+    "arranged_qty": "Arranged quantity", "lamination_type": "Lamination type",
+    "paper_type_id": "Paper type",  # v2.33 (hidden in the timeline; the name shows as "Paper type")
+}
+ALLOWED_DETAILS = {
+    "paper": {"paper_type", "gsm", "size", "required_qty", "arranged_qty", "paper_type_id"},  # v2.33: paper_type_id
+    "lamination": {"lamination_type"},
+}
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def status_label(process: str, status: str) -> str:
+    if status == NOT_REQUIRED:
+        return "Not required"
+    return PROCESSES[process]["statuses"].get(status, status)
+
+
+def is_finished(p: OrderProcess) -> bool:
+    return p.status == NOT_REQUIRED or p.status == PROCESSES[p.process]["done"]
+
+
+# ----------------------------------------------------------------------------- permissions / visibility
+
+def is_production_member(user: User) -> bool:
+    return bool(PRODUCTION_ROLES & set(user.work_roles or []))
+
+
+def production_can_view(user: User, o: SalesOrder) -> bool:
+    return is_production_member(user) and o.stage in PRODUCTION_STAGES
+
+
+def can_update(user: User, process: str) -> bool:
+    return base.has_role(user, PROCESSES[process]["role"])
+
+
+def production_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
+    return {
+        "plate": base.has_role(user, "plate") and o.stage == "plate",
+        "production_any": o.stage == "production" and any(can_update(user, k) for k in PROCESSES),
+    }
+
+
+# ----------------------------------------------------------------------------- loading
+
+def processes(db: Session, o: SalesOrder) -> list[OrderProcess]:
+    return list(db.scalars(select(OrderProcess).where(OrderProcess.order_id == o.id).order_by(OrderProcess.seq)))
+
+
+def _by_key(rows: list[OrderProcess]) -> dict[str, OrderProcess]:
+    return {r.process: r for r in rows}
+
+
+def blocked_by(rows: dict[str, OrderProcess], process: str) -> str | None:
+    """The earlier process that must finish before this one can start, if any."""
+    for prev in PROCESSES[process]["after"]:
+        p = rows.get(prev)
+        if p is not None and not is_finished(p):
+            return PROCESSES[prev]["label"]
+        if p is not None and p.status == NOT_REQUIRED:
+            earlier = blocked_by(rows, prev)
+            if earlier:
+                return earlier
+    return None
+
+
+# ----------------------------------------------------------------------------- stage 6: plate
+
+def set_plate(db: Session, user: User, o: SalesOrder, *, status: str, vendor_id: int | None,
+              remarks: str | None, ip: str | None, vendor_sent_on: date | None = None) -> SalesOrder:
+    if not production_permissions(user, o)["plate"]:
+        raise ForbiddenError("Only the plate in-charge (Lallan Sir) can update the plate, while the order is at plate.")
+    if status not in PLATE_STATUSES:
+        raise ServiceError("Unknown plate status.", field="status")
+    if status != "pending":
+        from app.services import order_payments as pay
+
+        pay.require_verified_second(db, o)  # v2.9: plate work starts after the 2nd payment is verified
+    order = list(PLATE_STATUSES)
+    current = o.plate_status or "pending"
+    if order.index(status) < order.index(current):
+        raise ServiceError("The plate status can't go backwards.", field="status")
+    changes = []
+    if vendor_id is not None:
+        v = db.get(Vendor, vendor_id)
+        if v is None or not v.is_active:
+            raise ServiceError("Choose an active vendor.", field="vendor_id")
+        if v.name != o.plate_vendor_name:
+            changes.append({"field": "plate_vendor", "label": "Plate vendor", "old": o.plate_vendor_name, "new": v.name})
+        o.plate_vendor_id, o.plate_vendor_name = v.id, v.name
+    if status != current or o.plate_status is None:
+        changes.append({"field": "plate_status", "label": "Plate status",
+                        "old": PLATE_STATUSES.get(o.plate_status or "", None), "new": PLATE_STATUSES[status]})
+    # v2.32: the day the plate job went to the plate vendor (defaults to today; a past date is allowed)
+    if o.plate_vendor_id and status in ("in_process", "sent"):
+        today = base_today()
+        sent = vendor_sent_on or o.plate_vendor_sent_on or today
+        check_sent_date(o, sent, today)
+        if sent != o.plate_vendor_sent_on:
+            changes.append({"field": "plate_vendor_sent_on", "label": "Sent to plate vendor on",
+                            "old": _fmt(o.plate_vendor_sent_on), "new": _fmt(sent)})
+            o.plate_vendor_sent_on = sent
+            from app.services.order_warnings import is_backdated
+
+            o.plate_sent_backdated = is_backdated(sent, today)
+    elif vendor_sent_on is not None:
+        raise ServiceError("Choose the plate vendor first, then the date it was sent.", field="vendor_sent_on")
+    now = utcnow()
+    o.plate_status = status
+    o.plate_by_id = user.id
+    o.plate_remarks = (remarks or "").strip() or o.plate_remarks
+    if status in ("in_process", "sent") and o.plate_started_at is None:
+        o.plate_started_at = now
+    before = (o.stage, o.stage_status)
+    if status == "sent":
+        o.plate_sent_at = now
+        _start_production(db, user, o)
+    else:
+        o.stage_status = status
+    base._event(db, o, user, "order.plate", remarks=(remarks or "").strip() or None, changes=changes,
+                frm=before if o.stage != before[0] else None, ip=ip)
+    return o
+
+
+def _start_production(db: Session, user: User, o: SalesOrder, *, notify: bool = True) -> None:
+    o.stage, o.stage_status = "production", "in_progress"
+    o.production_started_at = utcnow()
+    existing = _by_key(processes(db, o))
+    for seq, key in enumerate(PROCESSES, start=1):
+        if key in existing:
+            continue
+        p = OrderProcess(order_id=o.id, process=key, seq=seq)
+        # Steps the order doesn't need are marked "not required" (they can be reopened by the department).
+        if key == "lamination" and (o.lamination or "").strip().lower() in ("", "none", "no"):
+            p.status, p.remarks = NOT_REQUIRED, "No lamination in the order."
+        if key == "pocklet_clipping" and not (o.file_options or []):
+            p.status, p.remarks = NOT_REQUIRED, "No pocket, clip or spine in the order."
+        if key == "lamination" and p.status != NOT_REQUIRED:
+            p.details = {"lamination_type": o.lamination}
+        if key == "paper":
+            p.details = {k: v for k, v in {"paper_type": o.paper_type, "gsm": o.gsm, "size": o.paper_size,
+                                           "required_qty": None}.items() if v}
+        db.add(p)
+    db.flush()
+    if not notify:  # v2.43: the Boss set the stage directly — silent
+        return
+    people = base.people_with_role(db, "printing") + base.people_with_role(db, "paper")
+    base._notify(db, people, type="order.production",
+                 title=f"Plate sent — printing can start: {o.order_code}",
+                 body=f"{o.product} × {o.quantity} {o.unit} for {o.customer_name}", order=o, actor=user)
+
+
+# ----------------------------------------------------------------------------- stages 7–10: processes
+
+QTY_FIELDS = ("quantity_sent", "quantity_received", "quantity_done", "quantity_rejected")
+DATE_FIELDS = ("started_on", "sent_on", "completed_on", "received_on", "expected_on")
+
+
+def _fmt(v) -> str | None:
+    if v is None or v == "":
+        return None
+    if isinstance(v, date):
+        return v.strftime("%d %b %Y")
+    return str(v)
+
+
+def update_process(db: Session, user: User, o: SalesOrder, process: str, data: dict, *, ip: str | None) -> OrderProcess:
+    if process not in PROCESSES:
+        raise NotFoundError("Unknown process.")
+    spec = PROCESSES[process]
+    if not can_update(user, process):
+        raise ForbiddenError(f"Only the {spec['label'].lower()} team can update {spec['label'].lower()}.")
+    if o.stage != "production":
+        raise ServiceError("Production updates are only possible while the order is in production.")
+    rows = _by_key(processes(db, o))
+    p = rows.get(process)
+    if p is None:
+        raise NotFoundError("This process was not set up for the order.")
+
+    status = data.get("status") or p.status
+    if status != p.status:
+        if status == NOT_REQUIRED:
+            raise ServiceError("Use 'Not required' to skip a step.", field="status")
+        if status not in spec["statuses"]:
+            raise ServiceError("Unknown status for this process.", field="status")
+        order = list(spec["statuses"])
+        cur = p.status if p.status in spec["statuses"] else "pending"
+        backwards = order.index(status) < order.index(cur)
+        # Paper may move between "arranged/received" and "shortage" in either direction.
+        if backwards and not (process == "paper" and "shortage" in (status, cur)):
+            raise ServiceError("A process status can't go backwards. Add a remark instead.", field="status")
+        if status not in PLANNING:
+            gate = blocked_by(rows, process)
+            if gate:
+                raise ServiceError(f"{spec['label']} can start only after {gate} is finished.", field="status")
+
+    values: dict = {"status": status}
+    if "vendor_id" in data:
+        vid = data.get("vendor_id")
+        if vid:
+            v = db.get(Vendor, vid)
+            if v is None or not v.is_active:
+                raise ServiceError("Choose an active vendor.", field="vendor_id")
+            # v2.33: paper is held at the vendor (usually the printer), so printing vendors can be chosen for paper too
+            allowed = {"paper", "printing"} if process == "paper" else {spec["service"]}
+            if spec["service"] and not allowed & set(v.services or []):
+                raise ServiceError(f"{v.name} is not listed for {spec['label'].lower()}. Edit the vendor first.",
+                                   field="vendor_id")
+            values["vendor_id"], values["vendor_name"] = v.id, v.name
+            if not data.get("vendor_contact"):
+                values["vendor_contact"] = " · ".join(x for x in (v.contact_person, v.phone) if x) or None
+        else:
+            values["vendor_id"], values["vendor_name"] = None, None
+    for f in ("vendor_contact", "assigned_to", "remarks", *QTY_FIELDS, *DATE_FIELDS):
+        if f in data:
+            val = data[f]
+            if isinstance(val, str):
+                val = val.strip() or None
+            values[f] = val
+
+    merged = {f: values.get(f, getattr(p, f)) for f in ("vendor_name", "quantity_sent", "quantity_received",
+                                                        "quantity_done", "quantity_rejected", "assigned_to")}
+    # What each status needs before it can be saved.
+    needs: dict[str, list[tuple[str, str]]] = {
+        "vendor_assigned": [("vendor_name", "vendor")],
+        "sent": [("vendor_name", "vendor"), ("quantity_sent", "quantity sent")],
+        "in_progress": [("vendor_name", "vendor")] if spec["service"] else [("assigned_to", "person / team")],
+        "received": [("quantity_received", "quantity received")],
+        "completed": [("quantity_done", "quantity done")],
+        "arranged": [],
+        "shortage": [],
+    }
+    for field, label in needs.get(status, []):
+        if merged.get(field) in (None, ""):
+            raise ServiceError(f"Enter the {label} for '{spec['statuses'][status]}'.", field=field)
+    if status == "shortage" and not (values.get("remarks") or p.remarks):
+        raise ServiceError("Describe the paper shortage or issue in the remarks.", field="remarks")
+    rejected, done = merged.get("quantity_rejected"), merged.get("quantity_done")
+    if rejected is not None and done is not None and rejected > done:
+        raise ServiceError("Rejected quantity can't be more than the processed quantity.", field="quantity_rejected")
+
+    # Process-specific details (paper and lamination).
+    new_details = dict(p.details or {})
+    detail_changes = []
+    incoming = dict(data.get("details") or {})
+    if process == "paper":
+        # v2.33: Paper Arrangement = paper type (from the list) + quantity; it comes out of the vendor's stock
+        from app.services import paper_stock as ps
+
+        if incoming.get("paper_type_id") not in (None, ""):
+            t = ps._ptype(db, int(incoming["paper_type_id"]))
+            incoming["paper_type_id"], incoming["paper_type"] = str(t.id), t.name
+        if incoming.get("required_qty") not in (None, ""):
+            incoming["required_qty"] = ps.fmt(ps.qty_of(incoming["required_qty"], field="required_qty")).replace(",", "")
+    for k, v in incoming.items():
+        if k not in ALLOWED_DETAILS.get(process, set()):
+            raise ServiceError(f"Unknown detail '{k}'.", field="details")
+        v = (str(v).strip() or None) if v is not None else None
+        if new_details.get(k) != v:
+            detail_changes.append({"field": k, "label": DETAIL_LABELS[k], "old": _fmt(new_details.get(k)), "new": _fmt(v)})
+            if v is None:
+                new_details.pop(k, None)
+            else:
+                new_details[k] = v
+
+    # Fill the obvious date automatically when a status is reached.
+    today = base_today()
+    auto = {"in_progress": "started_on", "sent": "sent_on", "completed": "completed_on", "received": "received_on",
+            "arranged": "started_on"}
+    if spec["service"] and process != "paper":
+        auto["vendor_assigned"] = "sent_on"  # v2.32: "sent to vendor on" defaults to today when the vendor is assigned
+    if status != p.status and auto.get(status) and values.get(auto[status]) is None and getattr(p, auto[status]) is None:
+        values[auto[status]] = today
+
+    # v2.32: the sent-to-vendor date can be any past day, never in the future or before the order date
+    if values.get("sent_on") is not None:
+        check_sent_date(o, values["sent_on"], today)
+    for f in ("started_on", "completed_on", "received_on"):
+        if values.get(f) is not None and values[f] > today:
+            raise ServiceError(f"The {FIELD_LABELS[f].lower()} can't be in the future.", field=f)
+    if "sent_on" in values and values["sent_on"] != p.sent_on:
+        from app.services.order_warnings import is_backdated
+
+        p.sent_backdated = is_backdated(values["sent_on"], today)
+
+    changes = []
+    for f, new in values.items():
+        if f == "vendor_id":
+            p.vendor_id = new  # v2.33 fix: the vendor's id was never saved (only its name); the change shows as the name
+            continue
+        old = getattr(p, f)
+        if old != new:
+            label = FIELD_LABELS.get(f, f)
+            if f == "status":
+                changes.append({"field": f, "label": label, "old": status_label(process, old), "new": status_label(process, new)})
+            else:
+                changes.append({"field": f, "label": label, "old": _fmt(old), "new": _fmt(new)})
+            setattr(p, f, new)
+    if detail_changes:
+        p.details = new_details
+        for c in detail_changes:
+            if c["field"] == "paper_type_id":
+                c["hidden"] = True
+        changes += [c for c in detail_changes if not c.get("hidden")]
+    if process == "paper":
+        from decimal import Decimal
+
+        from app.services import paper_stock as ps
+
+        d = p.details or {}
+        if status in ("arranged", "received") and not (d.get("paper_type_id") and d.get("required_qty") and p.vendor_id):
+            raise ServiceError("Choose the vendor, the paper type and the quantity first.", field="details")
+        tid = int(d["paper_type_id"]) if d.get("paper_type_id") else None
+        qty = Decimal(d["required_qty"]) if d.get("required_qty") and tid else None
+        old_use, new_use = ps.sync_order(db, user, o, vendor_id=p.vendor_id, paper_type_id=tid, qty=qty, active=True)
+        if new_use is not None:
+            changes.append({"field": "paper_stock", "label": "Paper taken from vendor stock", "old": old_use or "—",
+                            "new": new_use})
+    if not changes:
+        raise ServiceError("Nothing was changed.")
+    p.updated_by_id = user.id
+    base._event(db, o, user, "order.process", changes=changes, ip=ip,
+                details={"process": process, "label": spec["label"], "status": status_label(process, p.status)})
+    _after_change(db, user, o, process, p, rows)
+    return p
+
+
+def skip_process(db: Session, user: User, o: SalesOrder, process: str, reason: str, *, ip: str | None) -> OrderProcess:
+    if process not in PROCESSES:
+        raise NotFoundError("Unknown process.")
+    spec = PROCESSES[process]
+    if not (can_update(user, process) or base.has_role(user, "plate")):
+        raise ForbiddenError(f"Only the {spec['label'].lower()} team or Lallan Sir can mark this not required.")
+    if not spec["skippable"]:
+        raise ServiceError(f"{spec['label']} can't be skipped.")
+    if o.stage != "production":
+        raise ServiceError("The order is not in production.")
+    reason = reason.strip()
+    if len(reason) < 3:
+        raise ServiceError("Give a short reason.", field="reason")
+    rows = _by_key(processes(db, o))
+    p = rows.get(process)
+    if p is None or p.status == NOT_REQUIRED:
+        raise ServiceError("This step is already marked not required.")
+    if p.status not in PLANNING and p.status != "shortage":
+        raise ServiceError("Work on this step has already started; it can't be skipped now.")
+    old = p.status
+    p.status, p.remarks, p.updated_by_id = NOT_REQUIRED, reason, user.id
+    if process == "paper":  # v2.33: no paper needed after all: put it back into the vendor's stock
+        from app.services import paper_stock as ps
+
+        ps.sync_order(db, user, o, vendor_id=None, paper_type_id=None, qty=None, active=False)
+    base._event(db, o, user, "order.process", remarks=reason, ip=ip,
+                changes=[{"field": "status", "label": "Status", "old": status_label(process, old), "new": "Not required"}],
+                details={"process": process, "label": spec["label"], "status": "Not required"})
+    _after_change(db, user, o, process, p, rows)
+    return p
+
+
+def reopen_skipped(db: Session, user: User, o: SalesOrder, process: str, *, ip: str | None) -> OrderProcess:
+    """A step that was marked 'not required' turns out to be needed after all."""
+    if process not in PROCESSES or not (can_update(user, process) or base.has_role(user, "plate")):
+        raise ForbiddenError("You can't change this step.")
+    if o.stage != "production":
+        raise ServiceError("The order is not in production.")
+    p = _by_key(processes(db, o)).get(process)
+    if p is None or p.status != NOT_REQUIRED:
+        raise ServiceError("This step is not marked as not required.")
+    p.status, p.updated_by_id = "pending", user.id
+    base._event(db, o, user, "order.process", ip=ip,
+                changes=[{"field": "status", "label": "Status", "old": "Not required", "new": "Pending"}],
+                details={"process": process, "label": PROCESSES[process]["label"], "status": "Pending"})
+    return p
+
+
+def _after_change(db: Session, user: User, o: SalesOrder, process: str, p: OrderProcess,
+                  rows: dict[str, OrderProcess]) -> None:
+    """Tell the next department when its step opens; finish production when everything is done."""
+    if not is_finished(p):
+        return
+    for key, spec in PROCESSES.items():
+        if _opens_via_skip(rows, process, key):
+            nxt = rows.get(key)
+            if nxt is not None and not is_finished(nxt) and blocked_by(rows, key) is None:
+                base._notify(db, base.people_with_role(db, spec["role"]), type="order.production",
+                             title=f"{spec['label']} can start: {o.order_code}",
+                             body=f"{PROCESSES[process]['label']} is finished. {o.product} × {o.quantity}.",
+                             order=o, actor=user)
+    if all(is_finished(r) for r in rows.values()):
+        before = (o.stage, o.stage_status)
+        o.stage, o.stage_status = "packaging", "pending"
+        o.packaging_status = "pending"
+        o.production_completed_at = utcnow()
+        base._event(db, o, user, "order.production_done", frm=before, ip=None)
+        base._notify(db, base.people_with_role(db, "packaging_incharge"), type="order.packaging",
+                     title=f"Ready for packaging — {o.order_code}: {o.customer_name}",
+                     body=f"{o.product} × {o.quantity} {o.unit}. All production steps are finished.", order=o, actor=user)
+
+
+def _opens_via_skip(rows: dict[str, OrderProcess], finished: str, candidate: str) -> bool:
+    """True if `candidate` waits on `finished` through steps marked not required."""
+    chain = PROCESSES[candidate]["after"]
+    while chain:
+        prev = chain[0]
+        if prev == finished:
+            return True
+        p = rows.get(prev)
+        if p is None or p.status != NOT_REQUIRED:
+            return False
+        chain = PROCESSES[prev]["after"]
+    return False
+
+
+def order_start_date(o: SalesOrder, today: date) -> tuple[date, str]:
+    """The earliest day a job of this order can have gone to a vendor.
+
+    Old orders have their real order date. Orders typed into the CRM recently may still be old jobs, so for them the
+    date can go back up to a year (the CRM's own created date would wrongly block real older dates).
+    """
+    if o.old_order_date:
+        return o.old_order_date, f"the order date ({o.old_order_date.strftime('%d %b %Y')})"
+    return date.fromordinal(today.toordinal() - 365), "one year ago"
+
+
+def check_sent_date(o: SalesOrder, sent: date, today: date) -> None:
+    if sent > today:
+        raise ServiceError("The sent-to-vendor date can't be in the future.", field="sent_on")
+    start, what = order_start_date(o, today)
+    if sent < start:
+        raise ServiceError(f"The sent-to-vendor date can't be before {what}.", field="sent_on")
+
+
+def base_today() -> date:
+    from app.services.tasks import today
+
+    return today()
+
+
+# ----------------------------------------------------------------------------- queues
+
+def queue_condition(user: User):
+    """Orders where this person's department has work: plate, or an open process of theirs."""
+    from sqlalchemy import and_, or_
+
+    conds = []
+    if base.has_role(user, "plate"):
+        conds.append(SalesOrder.stage == "plate")
+    mine = [k for k in PROCESSES if base.has_role(user, PROCESSES[k]["role"])]
+    if mine:
+        open_steps = select(OrderProcess.order_id).where(
+            OrderProcess.process.in_(mine),
+            OrderProcess.status != NOT_REQUIRED,
+            ~and_(OrderProcess.process == "printing", OrderProcess.status == "completed"),
+            ~and_(OrderProcess.process == "paper", OrderProcess.status == "received"),
+            ~and_(OrderProcess.process == "lamination", OrderProcess.status == "received"),
+            ~and_(OrderProcess.process == "creasing", OrderProcess.status == "completed"),
+            ~and_(OrderProcess.process == "die_cutting", OrderProcess.status == "received"),
+            ~and_(OrderProcess.process == "pocklet_clipping", OrderProcess.status == "completed"),
+        )
+        conds.append(and_(SalesOrder.stage == "production", SalesOrder.id.in_(open_steps)))
+    if base.has_role(user, "packaging_incharge"):
+        conds.append(SalesOrder.stage == "packaging")
+    if base.has_role(user, "dispatch"):
+        conds.append(and_(SalesOrder.stage == "dispatch", SalesOrder.dispatch_approval == "approved"))
+    return or_(*conds) if conds else SalesOrder.id.is_(None)

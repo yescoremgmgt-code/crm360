@@ -1,0 +1,362 @@
+"use client";
+
+import { Plus, ReceiptText, Trash2 } from "lucide-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+
+import { useAuth } from "@/components/AuthProvider";
+import { Alert, Badge, Button, Card, Field, PageHeader, SelectField, Spinner, TextAreaField } from "@/components/ui";
+import { errorMessage } from "@/lib/api";
+import { billsService, rupees, type BillIn, type BillMeta, type BillPreview } from "@/services/bills";
+
+interface Line {
+  description: string;
+  hsn: string;
+  quantity: string;
+  unit: string;
+  rate: string;
+  discount: string;
+  gst_rate: string;
+}
+
+const blank = (hsn = "", gst = "18"): Line => ({ description: "", hsn, quantity: "1", unit: "pcs", rate: "", discount: "", gst_rate: gst });
+
+/** Make a GST bill: from a sales order (filled in) or on its own (other businesses). */
+export function BillForm({ base, orderId, editId = null }: { base: string; orderId: number | null; editId?: number | null }) {
+  const router = useRouter();
+  const { user } = useAuth();
+  const [meta, setMeta] = useState<BillMeta | null>(null);
+  const [orderCode, setOrderCode] = useState<string | null>(null);
+  const [existing, setExisting] = useState<{ id: number; invoice_no: string } | null>(null);
+  const [blocked, setBlocked] = useState<string | null>(null);
+  const [paidInfo, setPaidInfo] = useState<{ amount: number; received: number; balance: number } | null>(null); // v2.54
+  const [business, setBusiness] = useState("yes_print");
+  const [date, setDate] = useState("");
+  const [c, setC] = useState({ name: "", company: "", address: "", gstin: "", phone: "", state: "", ship: "" });
+  const [lines, setLines] = useState<Line[]>([blank()]);
+  const [notes, setNotes] = useState("");
+  const [preview, setPreview] = useState<BillPreview | null>(null);
+  const [previewErr, setPreviewErr] = useState<string | null>(null);
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  // v2.16: editing an existing bill
+  const [editing, setEditing] = useState<{ no: string; why: string | null } | null>(null);
+  const [reason, setReason] = useState("");
+  const [target, setTarget] = useState("");
+  const [targetMsg, setTargetMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const m = await billsService.meta();
+        setMeta(m);
+        setDate(m.today);
+        if (editId) {
+          const b = await billsService.get(editId);
+          setEditing({ no: b.invoice_no, why: b.edit_info && !b.edit_info.edit.can_edit ? (b.edit_info.edit.why ?? "Not allowed.") : null });
+          setOrderCode(b.order_code);
+          setBusiness(b.business);
+          setDate(b.invoice_date);
+          setC({
+            name: b.customer_name, company: b.customer_company ?? "", address: b.customer_address ?? "",
+            gstin: b.customer_gstin ?? "", phone: b.customer_phone ?? "", state: b.customer_state ?? "",
+            ship: b.ship_to && b.ship_to !== b.customer_address ? b.ship_to : "",
+          });
+          setLines(b.items.map((i) => ({
+            description: i.description, hsn: i.hsn ?? "", quantity: String(Number(i.quantity)), unit: i.unit,
+            rate: String(Number(i.rate)), discount: Number(i.discount) ? String(Number(i.discount)) : "", gst_rate: String(Number(i.gst_rate)),
+          })));
+          setNotes(b.notes ?? "");
+        } else if (orderId) {
+          const d = await billsService.draft(orderId);
+          setOrderCode(d.order_code);
+          setExisting(d.existing);
+          setBlocked(d.blocked ?? null);
+          if (d.order_amount != null && d.balance != null && Number(d.balance) > 0) {
+            setPaidInfo({ amount: Number(d.order_amount), received: Number(d.received ?? 0), balance: Number(d.balance) });
+          }
+          setBusiness(d.business);
+          setC({
+            name: d.customer_name ?? "", company: d.customer_company ?? "", address: d.customer_address ?? "",
+            gstin: d.customer_gstin ?? "", phone: d.customer_phone ?? "", state: d.customer_state ?? "",
+            ship: d.ship_to && d.ship_to !== d.customer_address ? d.ship_to : "",
+          });
+          setLines(d.items.map((i) => ({
+            description: i.description, hsn: i.hsn ?? "", quantity: String(i.quantity), unit: i.unit,
+            rate: i.rate === null ? "" : String(i.rate), discount: String(i.discount || ""), gst_rate: String(i.gst_rate),
+          })));
+        } else {
+          const p = m.businesses.find((b) => b.key === "yes_print")?.profile;
+          setLines([blank(p?.default_hsn ?? "", String(p?.default_gst ?? 18))]);
+        }
+      } catch (e) {
+        setLoadErr(errorMessage(e));
+      }
+    })();
+  }, [orderId, editId]);
+
+  const profile = meta?.businesses.find((b) => b.key === business)?.profile ?? null;
+  const ready = !!profile && profile.is_active !== false;
+
+  const items: BillIn["items"] = useMemo(
+    () => lines.map((l) => ({
+      description: l.description.trim(), hsn: l.hsn.trim() || null, quantity: l.quantity || "0", unit: l.unit.trim() || "pcs",
+      rate: l.rate || "0", discount: l.discount || "0", gst_rate: Number(l.gst_rate),
+    })),
+    [lines],
+  );
+
+  // Live totals from the server (same maths as the saved bill).
+  useEffect(() => {
+    if (!ready) return;
+    const usable = items.every((i) => Number(i.quantity) > 0 && i.description.length >= 2 && lines.every((l) => l.rate !== ""));
+    if (!usable) {
+      setPreview(null);
+      return;
+    }
+    const t = setTimeout(() => {
+      billsService.preview({ business, customer_gstin: c.gstin || null, customer_state: c.state || null, items })
+        .then((p) => { setPreview(p); setPreviewErr(null); })
+        .catch((e) => { setPreview(null); setPreviewErr(errorMessage(e)); });
+    }, 400);
+    return () => clearTimeout(t);
+  }, [business, c.gstin, c.state, items, lines, ready]);
+
+  function set(i: number, k: keyof Line, v: string) {
+    setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  }
+
+  /** v2.16: "Set bill total" — scale every line's rate (and discount) so the bill comes to the amount typed. */
+  function applyTarget() {
+    setTargetMsg(null);
+    const want = Number(target);
+    if (!(want > 0)) return setTargetMsg("Type the bill total you want, including GST.");
+    const nowTotal = lines.reduce((sum, l) => {
+      const taxable = Number(l.quantity || 0) * Number(l.rate || 0) - Number(l.discount || 0);
+      return sum + taxable * (1 + Number(l.gst_rate || 0) / 100);
+    }, 0);
+    if (!(nowTotal > 0)) return setTargetMsg("Fill each line's quantity and rate first.");
+    const f = want / nowTotal;
+    const r2 = (n: number) => String(Math.round(n * 100) / 100);
+    setLines((ls) => ls.map((l) => ({ ...l, rate: r2(Number(l.rate || 0) * f), discount: l.discount ? r2(Number(l.discount) * f) : "" })));
+    setTargetMsg("Rates adjusted. The grand total is rounded to the rupee.");
+  }
+
+  async function submit() {
+    setBusy(true);
+    setError(null);
+    try {
+      if (editId) {
+        await billsService.edit(editId, {
+          invoice_date: date || null, customer_name: c.name.trim(), customer_company: c.company || null,
+          customer_address: c.address || null, customer_gstin: c.gstin || null, customer_phone: c.phone || null,
+          customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items, reason: reason.trim(),
+        });
+        router.push(`${base}/bills/${editId}`);
+        return;
+      }
+      const r = await billsService.create({
+        business, order_id: orderId, invoice_date: date || null, customer_name: c.name.trim(),
+        customer_company: c.company || null, customer_address: c.address || null, customer_gstin: c.gstin || null,
+        customer_phone: c.phone || null, customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items,
+      });
+      router.push(`${base}/bills/${r.id}`);
+    } catch (e) {
+      setError(errorMessage(e));
+      setBusy(false);
+    }
+  }
+
+  if (loadErr) return <Alert>{loadErr}</Alert>;
+  if (!meta) return <Spinner />;
+  if (!meta.can_make) return <Alert>Only salespeople, management and the Boss can make bills.</Alert>;
+
+  const stateOpts = [{ value: "", label: "Choose state…" }, ...meta.states.map((s) => ({ value: s.name, label: `${s.name} (${s.code})` }))];
+  const gstOpts = meta.gst_rates.map((r) => ({ value: String(r), label: `${r}%` }));
+  const gstinState = c.gstin.length >= 2 ? meta.states.find((s) => s.code === c.gstin.slice(0, 2))?.name : undefined;
+
+  return (
+    <>
+      <PageHeader
+        title={editing ? `Edit bill ${editing.no}` : orderCode ? `Make bill — ${orderCode}` : "Make a bill"}
+        subtitle={editing
+          ? "The bill number stays the same. The previous version is kept in the bill's history."
+          : "GST tax invoice. The bill is its own record: any amount can be entered; changes to the order later don't change it."}
+      />
+      {editing?.why && <div className="mb-4"><Alert tone="amber">{editing.why}</Alert></div>}
+      {blocked && !existing && (
+        <div className="mb-4">
+          <Alert tone="amber">{blocked}</Alert>
+        </div>
+      )}
+      {!blocked && !existing && paidInfo && (
+        <div className="mb-4">
+          <Alert tone="amber">
+            Not fully paid yet: order ₹{paidInfo.amount.toLocaleString("en-IN")} · received ₹{paidInfo.received.toLocaleString("en-IN")} ·
+            balance <b>₹{paidInfo.balance.toLocaleString("en-IN")}</b>. The bill won&apos;t show this — the balance stays in the client ledger.
+          </Alert>
+        </div>
+      )}
+      {existing && (
+        <div className="mb-4">
+          <Alert tone="amber">
+            This order already has bill <Link className="font-medium underline" href={`${base}/bills/${existing.id}`}>{existing.invoice_no}</Link>.
+            It must be cancelled before a new one can be made.
+          </Alert>
+        </div>
+      )}
+
+      <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
+        <div className="space-y-5">
+          <Card className="p-5">
+            <h2 className="mb-3 text-base font-semibold text-slate-900">Billing from</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <SelectField
+                label="Business"
+                name="business"
+                value={business}
+                onChange={(v) => {
+                  setBusiness(v);
+                  const p = meta.businesses.find((b) => b.key === v)?.profile;
+                  if (p && !orderId) setLines((ls) => ls.map((l) => ({ ...l, hsn: l.hsn || p.default_hsn || "", gst_rate: String(p.default_gst ?? l.gst_rate) })));
+                }}
+                options={meta.businesses.filter((b) => b.key !== "other" || b.profile).map((b) => ({ value: b.key, label: b.label + (b.profile ? "" : " — not set up") }))}
+                disabled={!!editId}
+              />
+              <Field label="Bill date" name="bill-date" type="date" value={date} max={meta.today} onChange={(e) => setDate(e.target.value)} />
+            </div>
+            {!ready ? (
+              <div className="mt-3">
+                <Alert tone="amber">
+                  This business&apos;s billing details (company name, address, GSTIN, bank) aren&apos;t set up yet.
+                  {user?.role === "admin" ? <> Add them in <Link href="/admin/settings#billing" className="underline">Settings → Billing businesses</Link>.</> : " Ask the Boss to add them in Settings → Billing businesses."}
+                </Alert>
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-slate-500">{profile.legal_name} · {profile.state} ({profile.state_code}) · numbers like {profile.invoice_prefix}/2026-27/0001</p>
+            )}
+          </Card>
+
+          <Card className="p-5">
+            <h2 className="mb-3 text-base font-semibold text-slate-900">Customer (bill to)</h2>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Customer name *" name="c-name" value={c.name} onChange={(e) => setC({ ...c, name: e.target.value })} maxLength={200} />
+              <Field label="Company / clinic" name="c-company" value={c.company} onChange={(e) => setC({ ...c, company: e.target.value })} maxLength={200} />
+              <Field label="GSTIN" name="c-gstin" value={c.gstin} onChange={(e) => setC({ ...c, gstin: e.target.value.toUpperCase().replace(/\s/g, "") })} maxLength={15}
+                hint={gstinState ? `State from GSTIN: ${gstinState}` : "Leave empty for an unregistered customer"} />
+              <Field label="Phone" name="c-phone" value={c.phone} onChange={(e) => setC({ ...c, phone: e.target.value })} maxLength={40} />
+              <SelectField label={c.gstin.length === 15 ? "State (taken from GSTIN)" : "State (place of supply) *"} name="c-state" value={gstinState ?? c.state} onChange={(v) => setC({ ...c, state: v })} options={stateOpts} />
+              <div />
+              <TextAreaField label="Billing address" name="c-address" value={c.address} onChange={(e) => setC({ ...c, address: e.target.value })} rows={2} maxLength={1000} />
+              <TextAreaField label="Ship to (if different)" name="c-ship" value={c.ship} onChange={(e) => setC({ ...c, ship: e.target.value })} rows={2} maxLength={1000} />
+            </div>
+          </Card>
+
+          <Card className="p-5">
+            <h2 className="mb-3 text-base font-semibold text-slate-900">Items</h2>
+            <ol className="space-y-4">
+              {lines.map((l, i) => (
+                <li key={i} className="rounded-lg border border-slate-200 p-3">
+                  <div className="mb-2 flex items-center justify-between text-xs font-medium text-slate-500">
+                    <span>Line {i + 1}{preview?.lines[i] ? ` · ${rupees(preview.lines[i].total)} incl. GST` : ""}</span>
+                    {lines.length > 1 && (
+                      <button onClick={() => setLines((ls) => ls.filter((_, j) => j !== i))} className="rounded p-1 text-slate-400 hover:bg-red-50 hover:text-red-600" aria-label={`Remove line ${i + 1}`}>
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
+                  <TextAreaField label="Description *" name={`d${i}`} value={l.description} onChange={(e) => set(i, "description", e.target.value)} rows={2} maxLength={1000} />
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-6">
+                    <Field label="HSN/SAC" name={`h${i}`} value={l.hsn} onChange={(e) => set(i, "hsn", e.target.value)} maxLength={10} />
+                    <Field label="Qty *" name={`q${i}`} type="number" min={0} step="any" value={l.quantity} onChange={(e) => set(i, "quantity", e.target.value)} />
+                    <Field label="Unit" name={`u${i}`} value={l.unit} onChange={(e) => set(i, "unit", e.target.value)} maxLength={20} />
+                    <Field label="Rate (₹) *" name={`r${i}`} type="number" min={0} step="0.01" value={l.rate} onChange={(e) => set(i, "rate", e.target.value)} />
+                    <Field label="Discount (₹)" name={`x${i}`} type="number" min={0} step="0.01" value={l.discount} onChange={(e) => set(i, "discount", e.target.value)} />
+                    <SelectField label="GST" name={`g${i}`} value={l.gst_rate} onChange={(v) => set(i, "gst_rate", v)} options={gstOpts} />
+                  </div>
+                </li>
+              ))}
+            </ol>
+            {lines.length < 30 && (
+              <Button variant="secondary" className="mt-3" onClick={() => setLines((ls) => [...ls, blank(profile?.default_hsn ?? "", String(profile?.default_gst ?? 18))])}>
+                <Plus className="mr-1 h-4 w-4" aria-hidden /> Add line
+              </Button>
+            )}
+            <div className="mt-4">
+              <TextAreaField label="Notes on the bill (optional)" name="notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={2000} />
+            </div>
+          </Card>
+        </div>
+
+        <div>
+          <Card className="sticky top-20 p-5">
+            <h2 className="mb-3 flex items-center gap-2 text-base font-semibold text-slate-900">
+              <ReceiptText className="h-4 w-4 text-slate-400" aria-hidden /> Total
+            </h2>
+            {previewErr && <Alert>{previewErr}</Alert>}
+            {!preview ? (
+              <p className="text-sm text-slate-500">Fill each line&apos;s description, quantity and rate to see the total.</p>
+            ) : (
+              <dl className="space-y-1.5 text-sm">
+                <Row k="Taxable value" v={rupees(preview.taxable_total)} />
+                {preview.supply_type === "intra" ? (
+                  <>
+                    <Row k="CGST" v={rupees(preview.cgst_total)} />
+                    <Row k="SGST" v={rupees(preview.sgst_total)} />
+                  </>
+                ) : (
+                  <Row k="IGST" v={rupees(preview.igst_total)} />
+                )}
+                {Number(preview.round_off) !== 0 && <Row k="Round off" v={rupees(preview.round_off)} />}
+                <div className="flex justify-between border-t border-slate-200 pt-2 text-base font-semibold text-slate-900">
+                  <span>Grand total</span>
+                  <span>{rupees(preview.grand_total)}</span>
+                </div>
+                <p className="text-xs text-slate-500">{preview.amount_in_words}</p>
+                <div className="pt-1">
+                  <Badge tone="navy">{preview.supply_type === "intra" ? "Same state: CGST + SGST" : "Other state: IGST"}</Badge>
+                  {!preview.state_known && <p className="mt-1 text-xs text-amber-700">Choose the customer&apos;s state to be sure of the tax type.</p>}
+                </div>
+              </dl>
+            )}
+            <div className="mt-4 border-t border-slate-200 pt-3">
+              <label className="mb-1 block text-sm font-medium text-slate-700">Set bill total (incl. GST)</label>
+              <div className="flex gap-2">
+                <input type="number" min={0} step="0.01" value={target} onChange={(e) => setTarget(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="e.g. 10000" />
+                <Button variant="secondary" onClick={applyTarget}>Apply</Button>
+              </div>
+              <p className="mt-1 text-xs text-slate-500">{targetMsg ?? "Adjusts every line's rate so the bill comes to this amount."}</p>
+            </div>
+            {editId && (
+              <div className="mt-3">
+                <TextAreaField label="Why is the bill being changed? *" name="bill-edit-reason" value={reason}
+                  onChange={(e) => setReason(e.target.value)} rows={2} maxLength={1000} placeholder="e.g. Customer asked for the amount as agreed on call" />
+              </div>
+            )}
+            {error && <div className="mt-3"><Alert>{error}</Alert></div>}
+            <Button className="mt-4 w-full" onClick={submit} loading={busy}
+              disabled={!ready || (!editId && (!!existing || !!blocked)) || !!editing?.why || !preview || c.name.trim().length < 2
+                || (!c.state && c.gstin.length !== 15) || (!!editId && reason.trim().length < 3)}>
+              {editId ? "Save changes" : "Save bill"}
+            </Button>
+            <p className="mt-2 text-xs text-slate-500">
+              {editId ? "Every edit is recorded with who, when and why." : "The bill number is given when you save. It can be edited later, with a reason."}
+            </p>
+          </Card>
+        </div>
+      </div>
+    </>
+  );
+}
+
+function Row({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex justify-between">
+      <dt className="text-slate-500">{k}</dt>
+      <dd className="tabular-nums text-slate-900">{v}</dd>
+    </div>
+  );
+}

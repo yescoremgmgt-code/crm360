@@ -1,0 +1,22 @@
+# Optional: run PostgreSQL in Docker instead of installing it on Windows.
+#   docker compose up -d
+# The database is reachable only from this computer (bound to 127.0.0.1).
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-coreteam360}
+      POSTGRES_USER: ${POSTGRES_USER:-coreteam}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-coreteam}"]
+      interval: 10s
+      retries: 5
+
+volumes:
+  pgdata:

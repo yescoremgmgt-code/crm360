@@ -1,0 +1,8 @@
+[{
+      "relation": ["delegate_permission/common.handle_all_urls"],
+      "target": {
+        "namespace": "android_app",
+        "package_name": "org.dpdns.yescore.twa",
+        "sha256_cert_fingerprints": ["DE:3D:5D:18:ED:72:81:BE:34:44:6A:3E:F7:0D:5F:45:B0:B6:B8:F6:48:90:64:61:FD:C1:C1:7E:A6:BD:C5:F6"]
+      }
+    }]
