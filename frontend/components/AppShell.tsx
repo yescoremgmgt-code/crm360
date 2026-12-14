@@ -1,9 +1,9 @@
 "use client";
 
-import { KeyRound, LogOut, Menu, SlidersHorizontal, X } from "lucide-react";
+import { KeyRound, Loader2, LogOut, Menu, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { ChatBubble } from "@/components/ChatBubble";
@@ -75,6 +75,17 @@ function SidebarNav({ items, all, prefs, onNavigate }: {
   const groupUnread = useUnreadGroups();
   const active = findNavItem(items, pathname);
   const { logout } = useAuth();
+  // v2.64: on phones a tap used to close the menu at once while the next page was still loading, so it
+  // looked like nothing happened. Now the tapped item shows a spinner and the menu closes when the page opens.
+  const [pending, setPending] = useState<string | null>(null);
+  useEffect(() => setPending(null), [pathname]);
+  const navRef = useRef(onNavigate);
+  navRef.current = onNavigate;
+  useEffect(() => {
+    if (!pending) return;
+    const t = setTimeout(() => { setPending(null); navRef.current?.(); }, 10_000); // never stay stuck
+    return () => clearTimeout(t);
+  }, [pending]);
 
   return (
     <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 pb-4">
@@ -85,13 +96,21 @@ function SidebarNav({ items, all, prefs, onNavigate }: {
           <Link
             key={item.href}
             href={item.href}
-            onClick={onNavigate}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; // opening in a new tab
+              if (isActive && pathname === item.href) onNavigate?.();
+              else setPending(item.href);
+            }}
             className={cx(
               "flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors",
               isActive ? "bg-white/10 font-medium text-white" : "text-navy-100 hover:bg-white/5 hover:text-white",
             )}
           >
-            <Icon className="h-4 w-4 shrink-0" aria-hidden />
+            {pending === item.href ? (
+              <Loader2 className="h-4 w-4 shrink-0 animate-spin" aria-hidden />
+            ) : (
+              <Icon className="h-4 w-4 shrink-0" aria-hidden />
+            )}
             <span className="flex-1 truncate">{item.label}</span>
             {item.badge === "unread" && unread > 0 && (
               <span className="min-w-5 rounded-full bg-sky-500 px-1.5 py-0.5 text-center text-[10px] font-semibold text-white">{unread > 99 ? "99+" : unread}</span>

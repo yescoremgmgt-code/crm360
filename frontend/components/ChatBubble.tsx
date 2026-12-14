@@ -185,7 +185,7 @@ export function ChatBubble() {
   return (
     <div className="print:hidden">
       {!open && toasts.length > 0 && (
-        <div className="fixed z-40 flex flex-col gap-2" style={{ left, width: panelW, ...vertical }}>
+        <div className="fixed z-[35] flex flex-col gap-2" style={{ left, width: panelW, ...vertical }}>
           {toasts.map((t) => (
             <button
               key={t.id}
@@ -201,7 +201,7 @@ export function ChatBubble() {
 
       {open && (
         <div
-          className="fixed z-40 flex max-h-[60vh] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+          className="fixed z-[35] flex max-h-[60vh] flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
           style={{ left, width: panelW, ...vertical }}
         >
           <div className="flex items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-700">
@@ -254,7 +254,7 @@ export function ChatBubble() {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        className="fixed z-40 flex touch-none select-none items-center justify-center rounded-full bg-navy-800 text-white shadow-xl ring-4 ring-white/70 hover:bg-navy-700 dark:ring-slate-900/70"
+        className="fixed z-[35] flex touch-none select-none items-center justify-center rounded-full bg-navy-800 text-white shadow-xl ring-4 ring-white/70 hover:bg-navy-700 dark:ring-slate-900/70"
         style={{ left: pos.x, top: pos.y, width: SIZE, height: SIZE }}
       >
         <MessagesSquare className="h-6 w-6" aria-hidden />

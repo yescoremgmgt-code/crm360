@@ -174,6 +174,9 @@ if [ -f "$UP/backup/coreteam360.dump" ] && [ ! -f "$RESTORED_FLAG" ]; then
         echo "    Unpacking uploaded files..."
         # zips made on Windows use \ in paths: unzip fixes them but exits with 1 (warning) - that is fine
         unzip -oq "$UP/backup/storage.zip" -d "$APP/storage" || [ $? -eq 1 ] || die "Unpacking storage.zip failed"
+        # Windows zips can leave folders without the "x" bit -> uploads fail (500). Normalise.
+        find "$APP/storage" -type d -exec chmod 755 {} +
+        find "$APP/storage" -type f -exec chmod 644 {} +
         chown -R "$APP_USER:$APP_USER" "$APP/storage"
     fi
     touch "$RESTORED_FLAG"
