@@ -49,7 +49,9 @@ export function BankReconcile({ base }: { base: "/admin" | "/employee" }) {
             <input type="file" accept=".xls,.xlsx,.csv" className="sr-only" onChange={(e) => { void upload(e.target.files?.[0]); e.target.value = ""; }} />
           </label>
           <div className="text-sm text-slate-600">
-            Excel (.xls / .xlsx) or CSV, as downloaded from net banking. Uploading the same day again is fine: lines already read are skipped.
+            Two accounts: <b>YCE Industries</b> - the AU Bank statement from net banking (.xls / .xlsx / CSV); <b>Suraj Rai Chopra</b> - the
+            Paytm UPI statement (Paytm app → Balance &amp; History → Download statement → Excel). Upload both. Uploading the same period
+            again is fine: lines already read are skipped.
           </div>
         </div>
         {data && !data.uploaded_today && (

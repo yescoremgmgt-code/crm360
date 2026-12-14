@@ -120,7 +120,13 @@ def read_rows(data: bytes, filename: str) -> list[list]:
         from openpyxl import load_workbook
 
         wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
-        return [list(r) for r in wb.worksheets[0].iter_rows(values_only=True)]
+        sheets = [[list(r) for r in ws.iter_rows(values_only=True)] for ws in wb.worksheets]
+        # v2.63: use the sheet that has the transaction columns (Paytm: 2nd sheet); keep the others' rows
+        # in front so the account details on a summary sheet are still found.
+        for k, sh in enumerate(sheets):
+            if _header(sh) is not None:
+                return [r for j, other in enumerate(sheets) if j != k for r in other][:30] + [["#SHEET"]] + sh
+        return sheets[0] if sheets else []
     text = data.decode("utf-8-sig", errors="replace")
     if text.lstrip()[:1] == "<":
         t = _Table()
@@ -175,7 +181,10 @@ HEADS = {
     "date": ("trans date", "txn date", "transaction date", "tran date", "date"),
     "value_date": ("value date", "value dt"),
     "narration": ("description/narration", "narration", "description", "particulars", "remarks", "transaction details"),
-    "ref": ("chq./ref.no.", "chq/ref no", "ref no", "reference", "chq no", "cheque no", "utr", "chq./ref.no"),
+    "ref": ("chq./ref.no.", "chq/ref no", "ref no", "reference", "chq no", "cheque no", "utr", "chq./ref.no", "upi ref no"),
+    "payer": ("other transaction details",),
+    "your_account": ("your account",),
+    "amount": ("amount",),
     "debit": ("debit", "withdrawal", "dr"),
     "credit": ("credit", "deposit", "cr"),
     "balance": ("balance",),
@@ -195,7 +204,7 @@ def _header(rows: list[list]) -> tuple[int, dict[str, int]] | None:
                 if any(c == n or c.startswith(n) for n in names):
                     cols.setdefault(key, j)
                     break
-        if {"date", "narration", "credit"} <= cols.keys():
+        if {"date", "narration"} <= cols.keys() and ("credit" in cols or "amount" in cols):
             return i, cols
     return None
 
@@ -215,6 +224,21 @@ def _account(rows: list[list]) -> str | None:
 TOKEN_RE = re.compile(r"[A-Z0-9]{6,30}")
 
 
+def _paytm_account(head: list[list], your_account: str) -> str:
+    """Paytm hides the account number: use the masked number on the summary sheet (******0011) + the bank."""
+    tail = None
+    for row in head:
+        for c in row:
+            m = re.fullmatch(r"\*{2,}(\d{3,6})", _s(c))
+            if m:
+                tail = m.group(1)
+                break
+        if tail:
+            break
+    bank = your_account.split(" - ")[0].strip() or "Paytm"
+    return f"{bank} XX{tail}" if tail else f"PAYTM {your_account}"
+
+
 def parse_statement(data: bytes, filename: str) -> dict:
     rows = read_rows(data, filename)
     h = _header(rows)
@@ -223,6 +247,7 @@ def parse_statement(data: bytes, filename: str) -> dict:
                            "account statement downloaded from net banking?")
     start, cols = h
     account = _account(rows[:start]) or "unknown"
+    paytm = "your_account" in cols and "credit" not in cols  # v2.63: Paytm UPI statement (one signed Amount column)
     lines: list[dict] = []
     bank = None
     for row in rows[start + 1:]:
@@ -233,16 +258,26 @@ def parse_statement(data: bytes, filename: str) -> dict:
         d = _date(cell("date"))
         if d is None:
             continue  # totals, blank lines, footers
-        amt = _amount(cell("credit"))
+        if "credit" in cols:
+            amt = _amount(cell("credit"))
+        else:  # one signed Amount column: "+5,000.00" received, "-500.00" paid
+            raw = _s(cell("amount"))
+            amt = _amount(raw) if raw.startswith("+") or (paytm and not raw.startswith("-") and raw) else None
         if amt is None or amt <= 0:
             continue  # debits
         narration = _s(cell("narration"))
+        if cell("payer"):
+            narration = f"{narration} | {_s(cell('payer'))}"
+        if paytm and account == "unknown" and cell("your_account"):
+            account = _paytm_account(rows[:start], _s(cell("your_account")))
         ref = _s(cell("ref")) or None
         up = narration.upper()
         if bank is None:
             m = re.search(r"/(" + "|".join(BANKS) + r")/", up)
             bank = BANKS.get(m.group(1)) if m else None
-        kind = ("upi" if up.startswith("UPI") or "/UPI/" in up else "neft" if "NEFT" in up else "rtgs" if "RTGS" in up
+        if paytm and bank is None and cell("your_account"):
+            bank = _s(cell("your_account")).split(" - ")[0].strip() + " (Paytm)"
+        kind = ("upi" if paytm or up.startswith("UPI") or "/UPI/" in up else "neft" if "NEFT" in up else "rtgs" if "RTGS" in up
                 else "imps" if "IMPS" in up else "cheque" if re.search(r"\b(CHQ|CLG|CHEQUE|CLEARING)\b", up) else "other")
         # Reference-like tokens, never our own account number (it's on every line).
         tokens = {t for t in TOKEN_RE.findall(up) if sum(ch.isdigit() for ch in t) >= 6
