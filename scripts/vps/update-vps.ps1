@@ -22,7 +22,7 @@ if ($Zip) {
         Where-Object { Test-Path (Join-Path $_.FullName "backend\app") } | Select-Object -First 1
     if (-not $src) { throw "This zip does not contain a coreteam360 folder." }
     $ErrorActionPreference = "Continue"
-    & robocopy $src.FullName $Root /MIR /NFL /NDL /NJH /NJS /NP /XF ".env" "vps.json" "autostart-paths.json" "next-env.d.ts" "*.keystore" "*.jks" `
+    & robocopy $src.FullName $Root /MIR /NFL /NDL /NJH /NJS /NP /XF ".env" "vps.json" "autostart-paths.json" "next-env.d.ts" "*.keystore" "*.jks" "*.apk" "assetlinks.json" `
         /XD "node_modules" ".next" "storage" "backups" "logs" ".venv" "__pycache__" ".git" "signing"  | Out-Null
     $rc = $LASTEXITCODE
     $ErrorActionPreference = "Stop"

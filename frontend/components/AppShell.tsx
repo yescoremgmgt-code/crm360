@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/components/AuthProvider";
+import { ChatBubble } from "@/components/ChatBubble";
 import { applyMenuPrefs, MenuCustomizer, useMenuPrefs, type MenuPrefs } from "@/components/MenuCustomizer";
 import { NotificationBell } from "@/components/NotificationBell";
 import { PushPrompt } from "@/components/PushCard";
@@ -212,6 +213,7 @@ export function AppShell({ nav: fullNav, children }: { nav: NavItem[]; children:
           <PushPrompt />
           {children}
         </main>
+        <ChatBubble />
       </div>
     </div>
   );

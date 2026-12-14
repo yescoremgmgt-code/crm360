@@ -92,7 +92,9 @@ export function PushPrompt() {
   useEffect(() => {
     let dismissed = false;
     try {
-      dismissed = localStorage.getItem("ct360-push-prompt") === "no";
+      // v2.62: "Not now" hides the reminder for 7 days, then it asks again
+      const v = localStorage.getItem("ct360-push-prompt");
+      dismissed = v === "no" ? false : !!v && Date.now() - Number(v) < 7 * 86_400_000;
     } catch {
       /* ignore */
     }
@@ -101,7 +103,7 @@ export function PushPrompt() {
   if (!show) return null;
   const close = () => {
     try {
-      localStorage.setItem("ct360-push-prompt", "no");
+      localStorage.setItem("ct360-push-prompt", String(Date.now()));
     } catch {
       /* ignore */
     }
@@ -110,7 +112,11 @@ export function PushPrompt() {
   return (
     <div className="mb-4 flex flex-wrap items-center gap-3 rounded-lg border border-navy-200 bg-navy-50 px-4 py-3 text-sm text-navy-900">
       <BellRing className="h-5 w-5 shrink-0" aria-hidden />
-      <span className="min-w-0 flex-1">Get a ring on your phone for new tasks, messages and approvals.</span>
+      <span className="min-w-0 flex-1">
+        {/Android|iPhone|iPad/i.test(typeof navigator !== "undefined" ? navigator.userAgent : "")
+          ? "Get a ring on your phone for new tasks, group messages and approvals."
+          : "Get Windows pop-up notifications on this computer for new tasks, group messages and approvals - even when the CRM is minimised."}
+      </span>
       <Button
         loading={busy}
         onClick={async () => {

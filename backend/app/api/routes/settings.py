@@ -19,7 +19,7 @@ from app.services.errors import NotFoundError, ServiceError
 from app.websocket.hub import hub
 
 router = APIRouter(tags=["settings"])
-APP_VERSION = "2.61.1"
+APP_VERSION = "2.62.0"
 
 SessionDep = Annotated[UserSession, Depends(get_current_session)]
 
