@@ -267,6 +267,12 @@ if [ -n "$CRED" ] && [ -f "$UP/cloudflared/config.yml" ]; then
     install -m 600 "$CRED" /etc/cloudflared/
     sed -E "s|^credentials-file:.*|credentials-file: /etc/cloudflared/$(basename "$CRED")|" "$UP/cloudflared/config.yml" > /etc/cloudflared/config.yml
     chmod 600 /etc/cloudflared/config.yml
+    # v2.66: "localhost" can mean IPv6 on Linux; and /api/* goes straight to the backend (faster downloads)
+    sed -i 's#://localhost:#://127.0.0.1:#g' /etc/cloudflared/config.yml
+    HOST=$(grep -m1 -oE 'hostname: [^ ]+' /etc/cloudflared/config.yml | awk '{print $2}')
+    if [ -n "$HOST" ] && ! grep -q 'path: \^/api/' /etc/cloudflared/config.yml; then
+        sed -i "0,/^  - hostname: $HOST\$/s##  - hostname: $HOST\n    path: ^/api/\n    service: http://127.0.0.1:8000\n  - hostname: $HOST#" /etc/cloudflared/config.yml
+    fi
     if [ ! -f /etc/systemd/system/cloudflared.service ]; then cloudflared service install || true; fi
     [ -f /etc/systemd/system/cloudflared.service ] || die "Could not install the tunnel service (see above)."
     systemctl enable --now cloudflared

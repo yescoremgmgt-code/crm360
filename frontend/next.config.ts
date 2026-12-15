@@ -1,4 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { NextConfig } from "next";
+
+// v2.66.1: the version this website was built as; the browser compares it with the server's to offer a reload
+const APP_VERSION: string = JSON.parse(readFileSync(join(process.cwd(), "package.json"), "utf8")).version;
 
 // The browser only ever talks to Next.js (same origin). Requests to /api/* are
 // forwarded to the FastAPI backend, so session cookies stay first-party and
@@ -23,6 +28,7 @@ const CSP = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  env: { NEXT_PUBLIC_APP_VERSION: APP_VERSION },
   // Type checking still runs during `next build`; ESLint is not part of this project.
   eslint: { ignoreDuringBuilds: true },
   // Uploads pass through Next.js on their way to the backend. Next.js keeps only the first 10 MB of a

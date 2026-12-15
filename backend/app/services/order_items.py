@@ -64,7 +64,9 @@ def clean(items: list[dict], file_options: dict[str, str], *, gst: bool = False)
         if has_lamination(it["lamination"]):
             if it["lamination_sides"] not in LAMINATION_SIDES:
                 raise ServiceError(
-                    f"Product {n} ({it['product']}): choose lamination Single side or Double side.", field="items")
+                    f"Product {n} ({it['product']}): choose Lamination sides (Single side or Double side). "
+                    "If you don't see that box next to Lamination, reload the page (Ctrl+F5, or close and reopen "
+                    "the app) to get the latest version.", field="items")
         else:
             it["lamination_sides"] = None
         opts = list(it["file_options"] or [])

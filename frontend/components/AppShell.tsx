@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { useAuth } from "@/components/AuthProvider";
 import { ChatBubble } from "@/components/ChatBubble";
+import { VersionWatcher } from "@/components/VersionWatcher";
 import { applyMenuPrefs, MenuCustomizer, useMenuPrefs, type MenuPrefs } from "@/components/MenuCustomizer";
 import { NotificationBell } from "@/components/NotificationBell";
 import { PushPrompt } from "@/components/PushCard";
@@ -229,6 +230,7 @@ export function AppShell({ nav: fullNav, children }: { nav: NavItem[]; children:
           )}
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 print:max-w-none print:p-0">
+          <VersionWatcher />
           <PushPrompt />
           {children}
         </main>
