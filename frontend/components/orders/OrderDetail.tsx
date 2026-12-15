@@ -420,7 +420,7 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
             <Row k="Finished size" v={o.finished_size} />
             <Row k="Paper" v={[o.paper_type, o.gsm && `${o.gsm} GSM`, o.paper_size].filter(Boolean).join(" · ") || null} />
             <Row k="Printing" v={[o.printing_colours, o.printing_sides].filter(Boolean).join(" · ") || null} />
-            <Row k="Lamination" v={o.lamination} />
+            <Row k="Lamination" v={o.lamination ? [o.lamination, o.lamination_sides].filter(Boolean).join(", ") : o.lamination} />
             <Row
               k="File cover options"
               v={FILE_OPTIONS.filter(([key]) => o.file_options.includes(key)).map(([, label]) => label).join(", ") || "None"}

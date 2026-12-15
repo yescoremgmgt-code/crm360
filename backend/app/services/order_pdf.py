@@ -161,7 +161,8 @@ def pdf(db: Session, user: User, o: SalesOrder) -> bytes:
     for n, it in enumerate(items, start=1):
         spec = ", ".join(x for x in (it["finished_size"], it["paper_type"], f"{it['gsm']} GSM" if it["gsm"] else None,
                                      it["paper_size"], it["printing_colours"], it["printing_sides"],
-                                     f"{it['lamination']} lamination" if it["lamination"] and it["lamination"] != "None" else None)
+                                     (f"{it['lamination']} lamination" + (f" ({it['lamination_sides']})" if it.get("lamination_sides") else ""))
+                                     if it["lamination"] and it["lamination"] != "None" else None)
                          if x)
         extra = [x for x in (spec, it["finishing"],
                              ", ".join(base.FILE_OPTIONS.get(k, k) for k in it["file_options"] or []) or None,

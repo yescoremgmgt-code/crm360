@@ -85,6 +85,7 @@ class SalesOrder(Base):
     printing_colours: Mapped[str | None] = mapped_column(String(40))
     printing_sides: Mapped[str | None] = mapped_column(String(20))
     lamination: Mapped[str | None] = mapped_column(String(60))
+    lamination_sides: Mapped[str | None] = mapped_column(String(20))  # v2.65: Single side / Double side
     finishing: Mapped[str | None] = mapped_column(Text)
     # File cover options: left_pocket, right_pocket, clip, spine, left_attach_pocket, right_attach_pocket
     file_options: Mapped[list[str]] = mapped_column(
@@ -258,6 +259,7 @@ class _ItemColumns:
     printing_colours: Mapped[str | None] = mapped_column(String(40))
     printing_sides: Mapped[str | None] = mapped_column(String(20))
     lamination: Mapped[str | None] = mapped_column(String(60))
+    lamination_sides: Mapped[str | None] = mapped_column(String(20))  # v2.65
     finishing: Mapped[str | None] = mapped_column(Text)
     file_options: Mapped[list[str]] = mapped_column(ARRAY(Text), nullable=False, default=list)
     rate: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))

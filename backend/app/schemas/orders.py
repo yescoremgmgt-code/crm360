@@ -35,6 +35,7 @@ class OrderItemIn(BaseModel):
     printing_colours: str | None = Field(default=None, max_length=40)
     printing_sides: str | None = Field(default=None, max_length=20)
     lamination: str | None = Field(default=None, max_length=60)
+    lamination_sides: str | None = Field(default=None, max_length=20)
     finishing: str | None = Field(default=None, max_length=2000)
     file_options: list[str] | None = Field(default=None, max_length=6)
     rate: Decimal | None = Field(default=None, ge=0, le=100_000_000, decimal_places=2)
@@ -60,6 +61,7 @@ class OrderItemOut(BaseModel):
     printing_colours: str | None
     printing_sides: str | None
     lamination: str | None
+    lamination_sides: str | None = None
     finishing: str | None
     file_options: list[str]
     rate: Decimal | None
@@ -99,6 +101,7 @@ class OrderFields(BaseModel):
     printing_colours: str | None = Field(default=None, max_length=40)
     printing_sides: str | None = Field(default=None, max_length=20)
     lamination: str | None = Field(default=None, max_length=60)
+    lamination_sides: str | None = Field(default=None, max_length=20)
     finishing: str | None = Field(default=None, max_length=2000)
     file_options: list[str] | None = Field(default=None, max_length=6)
 
@@ -288,6 +291,7 @@ class OrderOut(OrderListItem):
     printing_colours: str | None
     printing_sides: str | None
     lamination: str | None
+    lamination_sides: str | None = None
     finishing: str | None
     file_options: list[str]
     design_type: str

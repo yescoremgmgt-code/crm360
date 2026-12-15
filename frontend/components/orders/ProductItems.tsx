@@ -22,6 +22,7 @@ export interface ItemDraft {
   printing_colours: string;
   printing_sides: string;
   lamination: string;
+  lamination_sides: string; // v2.65
   finishing: string;
   file_options: string[];
   rate: string;
@@ -31,7 +32,7 @@ export interface ItemDraft {
 
 const TEXT_KEYS = [
   "product", "product_details", "finished_size", "unit", "paper_type", "gsm", "paper_size", "printing_colours",
-  "printing_sides", "lamination", "finishing",
+  "printing_sides", "lamination", "lamination_sides", "finishing",
 ] as const;
 
 /** v2.52.1: fields taken off the form in v2.42 — shown again only when an order still has a value in them. */
@@ -60,6 +61,9 @@ export function useProductList(): string[] {
 }
 const UNITS = ["pcs", "sets", "pads", "books", "boxes", "packets", "sheets"];
 const LAMINATION = ["", "None", "Gloss", "Matt", "Velvet", "Gloss + Spot UV", "Matt + Spot UV"];
+/** v2.65: a lamination type other than "None" needs Single side / Double side. */
+export const hasLamination = (v: string | null | undefined) =>
+  !!v && !["none", "no", "-", "without lamination"].includes(v.trim().toLowerCase());
 
 let counter = 0;
 const newKey = () => `item-${Date.now()}-${counter++}`;
@@ -67,7 +71,7 @@ const newKey = () => `item-${Date.now()}-${counter++}`;
 export function emptyItem(): ItemDraft {
   return {
     key: newKey(), product: "", product_details: "", finished_size: "", quantity: "", unit: "pcs", paper_type: "",
-    gsm: "", paper_size: "", printing_colours: "", printing_sides: "", lamination: "", finishing: "", file_options: [],
+    gsm: "", paper_size: "", printing_colours: "", printing_sides: "", lamination: "", lamination_sides: "", finishing: "", file_options: [],
     rate: "", amount: "", gst_rate: "18",
   };
 }
@@ -282,9 +286,17 @@ export function ProductItems({
                   onChange={(v) => update(i, { printing_sides: v })}
                   options={[{ value: "", label: "—" }, { value: "Single side", label: "Single side" }, { value: "Both sides", label: "Both sides" }]} />
               </div>
-              <SelectField label="Lamination" name={name("lamination")} value={it.lamination}
-                onChange={(v) => update(i, { lamination: v })}
-                options={LAMINATION.map((v) => ({ value: v, label: v || "—" }))} />
+              <div className="grid grid-cols-2 gap-3">
+                <SelectField label="Lamination" name={name("lamination")} value={it.lamination}
+                  onChange={(v) => update(i, { lamination: v, lamination_sides: hasLamination(v) ? it.lamination_sides : "" })}
+                  options={LAMINATION.map((v) => ({ value: v, label: v || "—" }))} />
+                {hasLamination(it.lamination) && (
+                  <SelectField label="Lamination sides *" name={name("lamination_sides")} value={it.lamination_sides}
+                    onChange={(v) => update(i, { lamination_sides: v })}
+                    options={[{ value: "", label: "Choose…" }, { value: "Single side", label: "Single side" },
+                      { value: "Double side", label: "Double side" }]} />
+                )}
+              </div>
               {showFileOptions && isFileCover(it.product) && (
                 <fieldset className="sm:col-span-2">
                   <legend className="mb-1.5 text-sm font-medium text-slate-700">File cover options</legend>
@@ -425,9 +437,16 @@ export function ProductList({ items, showMoney = true }: { items: OrderItem[]; s
   return (
     <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
       {items.map((it, i) => {
-        const spec = [it.finished_size, it.paper_type, it.gsm ? `${it.gsm} GSM` : null, it.paper_size, it.printing_colours,
-          it.printing_sides, it.lamination].filter(Boolean).join(" · ");
         const files = (it.file_options ?? []).map((k) => opts[k] ?? k).join(", ");
+        // v2.65: each detail on its own labelled line
+        const printing = [it.printing_colours, it.printing_sides].filter(Boolean).join(", ");
+        const lam = it.lamination && hasLamination(it.lamination)
+          ? [it.lamination, it.lamination_sides].filter(Boolean).join(", ")
+          : it.lamination === "None" ? "None" : null;
+        const points: [string, string | null | undefined][] = [
+          ["Size", it.finished_size], ["Paper", it.paper_type], ["GSM", it.gsm], ["Paper size", it.paper_size],
+          ["Printing", printing || null], ["Lamination", lam], ["File cover", files || null], ["Finishing", it.finishing],
+        ];
         return (
           <div key={i} className="flex flex-wrap items-start justify-between gap-3 p-3">
             <div className="min-w-0 flex-1">
@@ -435,10 +454,14 @@ export function ProductList({ items, showMoney = true }: { items: OrderItem[]; s
                 <span className="text-slate-400">{i + 1}.</span> {it.product}{" "}
                 <span className="font-normal text-slate-600">× {Number(it.quantity).toLocaleString("en-IN")} {it.unit}</span>
               </p>
-              {spec && <p className="text-sm text-slate-600">{spec}</p>}
-              {files && <p className="text-sm text-slate-600">File cover: {files}</p>}
-              {it.finishing && <p className="text-sm text-slate-600">Finishing: {it.finishing}</p>}
-              {it.product_details && <p className="whitespace-pre-line text-sm text-slate-600">{it.product_details}</p>}
+              <ul className="mt-1 list-disc space-y-0.5 pl-5 text-sm text-slate-600 marker:text-slate-400">
+                {points.filter(([, v]) => v).map(([k, v]) => (
+                  <li key={k}><span className="font-medium text-slate-700">{k}:</span> {v}</li>
+                ))}
+                {it.product_details && (
+                  <li className="whitespace-pre-line"><span className="font-medium text-slate-700">Details:</span> {it.product_details}</li>
+                )}
+              </ul>
             </div>
             {showMoney && (it.rate != null || it.amount != null) && (
               <div className="text-right text-sm">

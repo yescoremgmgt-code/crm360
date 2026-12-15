@@ -19,6 +19,7 @@ export interface OrderItem {
   printing_colours: string | null;
   printing_sides: string | null;
   lamination: string | null;
+  lamination_sides?: string | null; // v2.65: "Single side" / "Double side"
   finishing: string | null;
   file_options: string[];
   rate: string | number | null;
@@ -61,6 +62,7 @@ export interface OrderFields {
   printing_colours?: string | null;
   printing_sides?: string | null;
   lamination?: string | null;
+  lamination_sides?: string | null;
   finishing?: string | null;
   file_options?: string[] | null;
   design_type?: DesignType | null;

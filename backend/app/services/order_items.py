@@ -13,16 +13,23 @@ from app.services.errors import ServiceError
 
 ITEM_FIELDS = (
     "product", "product_details", "finished_size", "quantity", "unit", "paper_type", "gsm", "paper_size",
-    "printing_colours", "printing_sides", "lamination", "finishing", "file_options", "rate", "amount",
+    "printing_colours", "printing_sides", "lamination", "lamination_sides", "finishing", "file_options", "rate", "amount",
 )
 # Order columns that copy product 1 when the order has a single product.
 SPEC_FIELDS = (
     "product_details", "finished_size", "paper_type", "gsm", "paper_size", "printing_colours", "printing_sides",
-    "lamination", "finishing",
+    "lamination", "lamination_sides", "finishing",
 )
 # v2.14: sales-order products also carry GST (estimates don't)
 TAX_FIELDS = ("gst_rate", "taxable", "gst", "line_total")
 GST_CHOICES = (Decimal("0"), Decimal("5"), Decimal("18"))  # v2.17.1: 0% added
+LAMINATION_SIDES = ("Single side", "Double side")  # v2.65
+
+
+def has_lamination(v: str | None) -> bool:
+    return bool(v) and v.strip().lower() not in ("none", "no", "-", "without lamination")
+
+
 TAX_MODES = {"inclusive": "Inclusive of tax", "exclusive": "Exclusive of tax"}
 MAX_ITEMS = 30
 CENT = Decimal("0.01")
@@ -53,6 +60,13 @@ def clean(items: list[dict], file_options: dict[str, str], *, gst: bool = False)
             raise ServiceError(f"Product {n} ({it['product']}): enter the quantity.", field="items")
         it["quantity"] = int(it["quantity"])
         it["unit"] = it["unit"] or "pcs"
+        # v2.65: laminated products must say whether one or both sides are laminated
+        if has_lamination(it["lamination"]):
+            if it["lamination_sides"] not in LAMINATION_SIDES:
+                raise ServiceError(
+                    f"Product {n} ({it['product']}): choose lamination Single side or Double side.", field="items")
+        else:
+            it["lamination_sides"] = None
         opts = list(it["file_options"] or [])
         unknown = [x for x in opts if x not in file_options]
         if unknown:
@@ -155,7 +169,9 @@ def describe(items) -> str:
         g = (lambda k: it.get(k)) if isinstance(it, dict) else (lambda k: getattr(it, k, None))
         spec = ", ".join(x for x in (g("finished_size"), g("paper_type"), f"{g('gsm')} GSM" if g("gsm") else None,
                                      g("paper_size"),  # v2.52.1: removing an old paper size counts as a change
-                                     g("printing_colours"), g("printing_sides"), g("lamination")) if x)
+                                     g("printing_colours"), g("printing_sides"),
+                                     f"{g('lamination')} lamination ({g('lamination_sides')})" if g("lamination") and g("lamination_sides")
+                                     else g("lamination")) if x)
         price = f" @ {_money(g('rate'))}" if g("rate") is not None else ""
         amt = f" = {_money(g('amount'))}" if g("amount") is not None else ""
         rate = (it.get("gst_rate") if isinstance(it, dict) else getattr(it, "gst_rate", None))
@@ -188,7 +204,8 @@ def from_order(o) -> dict:
         "product": o.product, "product_details": o.product_details, "finished_size": o.finished_size,
         "quantity": o.quantity, "unit": o.unit or "pcs", "paper_type": o.paper_type, "gsm": o.gsm,
         "paper_size": o.paper_size, "printing_colours": o.printing_colours, "printing_sides": o.printing_sides,
-        "lamination": o.lamination, "finishing": o.finishing, "file_options": list(o.file_options or []),
+        "lamination": o.lamination, "lamination_sides": getattr(o, "lamination_sides", None),
+        "finishing": o.finishing, "file_options": list(o.file_options or []),
         "rate": o.rate, "amount": o.amount_total, "gst_rate": Decimal("18"),
     }
 
