@@ -252,7 +252,8 @@ def designers_board(db: Session, user: User, *, mine: bool = False) -> dict:
                             and g.due_counts(o.delivery_date, t)),  # v2.32 / v2.51 (design jobs only)
             # v2.59: approved by the client — in sales review or at plate
             "approved": o.stage in APPROVED_STAGES,
-            "plate_label": (prod.PLATE_STATUSES.get(o.plate_status or "pending", "Pending") if o.stage == "plate" else None),
+            "plate_label": (("Awaiting Lallan Sir's approval" if o.stage_status == prod.AWAITING_APPROVAL
+                             else prod.PLATE_STATUSES.get(o.plate_status or "pending", "Pending")) if o.stage == "plate" else None),
             "approved_at": o.design_approved_at,
             # v2.51: inactive (client not responding)
             "inactive": o.inactive_at is not None, "inactive_at": o.inactive_at, "inactive_reason": o.inactive_reason,

@@ -124,6 +124,7 @@ STATUSES: dict[str, str] = {
     "awaiting_payment": "Waiting for Advance Proof",  # v2.29; v2.58: verification no longer holds it
     "awaiting_designer": "Waiting for a Designer",  # v2.29
     "awaiting_bill": "Digital Marketing – Bill / Payment Pending",  # v2.54
+    "awaiting_approval": "Awaiting Lallan Sir's approval for plate",  # v2.66
     "called": "Called – Connected",
     "not_connected": "Called – Not Connected",
     "callback_required": "Customer Callback Required",
@@ -171,6 +172,8 @@ ACTION_LABELS: dict[str, str] = {
     "order.assign_date_changed": "Designer assignment date changed",
     "order.version_files_added": "Files added to a design proof",
     "order.pay_later_on": "Made a credit order (payment later)",
+    "order.plate_approved": "Approved for plate",  # v2.66
+    "order.plate_sent_back": "Sent back to sales review before plate",  # v2.66
     "order.pay_later_off": "Credit order switched off",
     "order.stage_set": "Stage set directly",  # v2.43
     "order.inactive": "Marked inactive",  # v2.51
@@ -340,7 +343,7 @@ def can_view(user: User, o: SalesOrder) -> bool:
         return True
     # v2.52.2: the Designer In-charge opens every design job and orders waiting for a designer (same as the list)
     if has_role(user, "designer_incharge") and (
-            o.stage in ("design", "designing", "sales_review")
+            o.stage in ("design", "designing", "sales_review", "plate")  # v2.66: + plate (sends the plate)
             or (o.stage == "management" and o.stage_status == "awaiting_designer")):
         return True
     from app.services.order_fulfilment import fulfilment_can_view
@@ -391,7 +394,7 @@ def permissions(user: User, o: SalesOrder) -> dict[str, bool]:
         "upload": open_ and (owner or mgmt or o.designer_id == user.id or production_upload or fulfilment_upload),
         # v2.7: design files are view-only for everyone except the people who work on them.
         "download_design": is_admin(user) or o.designer_id == user.id or prod.is_production_member(user)
-        or has_role(user, "plate"),
+        or has_role(user, "plate") or (is_design_incharge(user) and o.stage == "plate"),
         # v2.14: shown from submission on; the bill itself needs full payment (checked when it is made)
         "make_bill": (owner or mgmt or is_admin(user)) and o.stage not in ("sales", "cancelled"),
         # v2.13: customer-copy PDF (has prices): salesperson, Boss, management, accounts
@@ -641,7 +644,7 @@ def _visible(stmt, user: User):
         if "packaging_incharge" in roles:
             visible.append(SalesOrder.stage.in_(("packaging", "dispatch", "completed")))
         if "designer_incharge" in roles:  # v2.52: every design job, and orders waiting for a designer
-            visible.append(SalesOrder.stage.in_(("design", "designing", "sales_review")))
+            visible.append(SalesOrder.stage.in_(("design", "designing", "sales_review", "plate")))  # v2.66: + plate
             visible.append(and_(SalesOrder.stage == "management", SalesOrder.stage_status == "awaiting_designer"))
         if "dispatch" in roles:  # only orders the Packaging In-charge approved
             visible.append(and_(SalesOrder.stage.in_(("dispatch", "completed")), SalesOrder.dispatch_approval == "approved"))

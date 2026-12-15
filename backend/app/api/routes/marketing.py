@@ -151,6 +151,43 @@ def delete_campaign(client_id: int, campaign_id: int, request: Request, user: Cu
     return {"ok": True}
 
 
+# ----------------------------------------------------------------------------- v2.66: all clients, chosen dates
+
+def _dates(start: str, end: str) -> tuple[date, date]:
+    from app.services.errors import ServiceError
+
+    try:
+        return date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError as e:
+        raise ServiceError("Choose valid From and To dates.", field="start") from e
+
+
+@router.get("/marketing/all-report")
+def all_report(user: CurrentUser, db: DbDep, start: str = Query(max_length=10), end: str = Query(max_length=10)) -> dict:
+    from app.services import marketing_all_report as rep
+
+    return rep.build(db, user, *_dates(start, end))
+
+
+@router.get("/marketing/all-report.{fmt}")
+def all_report_file(fmt: str, user: CurrentUser, db: DbDep, start: str = Query(max_length=10),
+                    end: str = Query(max_length=10)):
+    from app.services import marketing_all_report as rep
+    from app.services.errors import NotFoundError
+
+    if fmt == "xlsx":
+        data, name = rep.excel(db, user, *_dates(start, end))
+        media = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    elif fmt == "pdf":
+        data, name = rep.pdf(db, user, *_dates(start, end))
+        media = "application/pdf"
+    else:
+        raise NotFoundError("Unknown format.")
+    return Response(data, media_type=media, headers={
+        "Content-Disposition": f"attachment; filename=\"report.{fmt}\"; filename*=UTF-8''{quote(name)}",
+        "Cache-Control": "private, no-store"})
+
+
 @router.get("/marketing/clients/{client_id}/report.pdf")
 def report(client_id: int, user: CurrentUser, db: DbDep, month: str | None = Query(default=None, max_length=10),
            download: bool = False):

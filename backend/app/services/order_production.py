@@ -122,9 +122,20 @@ def can_update(user: User, process: str) -> bool:
     return base.has_role(user, PROCESSES[process]["role"])
 
 
+AWAITING_APPROVAL = "awaiting_approval"  # v2.66: plate stage, waiting for Lallan Sir (or the Boss)
+
+
+def plate_approver(user: User) -> bool:
+    """v2.66: Lallan Sir (plate in-charge role) and the Boss approve an order for plate."""
+    return base.has_role(user, "plate")
+
+
 def production_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
+    awaiting = o.stage == "plate" and o.stage_status == AWAITING_APPROVAL
     return {
-        "plate": base.has_role(user, "plate") and o.stage == "plate",
+        # v2.66: after Lallan Sir's approval the Designer In-charge sends the plate (the Boss too)
+        "plate": base.is_design_incharge(user) and o.stage == "plate" and not awaiting,
+        "plate_approve": plate_approver(user) and awaiting,
         "production_any": o.stage == "production" and any(can_update(user, k) for k in PROCESSES),
     }
 
@@ -157,7 +168,9 @@ def blocked_by(rows: dict[str, OrderProcess], process: str) -> str | None:
 def set_plate(db: Session, user: User, o: SalesOrder, *, status: str, vendor_id: int | None,
               remarks: str | None, ip: str | None, vendor_sent_on: date | None = None) -> SalesOrder:
     if not production_permissions(user, o)["plate"]:
-        raise ForbiddenError("Only the plate in-charge (Lallan Sir) can update the plate, while the order is at plate.")
+        if o.stage == "plate" and o.stage_status == AWAITING_APPROVAL:
+            raise ForbiddenError("This order is waiting for Lallan Sir's approval before the plate.")
+        raise ForbiddenError("Only the Designer In-charge can update the plate, after Lallan Sir has approved the order.")
     if status not in PLATE_STATUSES:
         raise ServiceError("Unknown plate status.", field="status")
     if status != "pending":
@@ -531,8 +544,10 @@ def queue_condition(user: User):
     from sqlalchemy import and_, or_
 
     conds = []
-    if base.has_role(user, "plate"):
-        conds.append(SalesOrder.stage == "plate")
+    if plate_approver(user):  # v2.66: orders waiting for plate approval
+        conds.append(and_(SalesOrder.stage == "plate", SalesOrder.stage_status == AWAITING_APPROVAL))
+    if base.is_design_incharge(user):  # v2.66: approved orders, plate to send
+        conds.append(and_(SalesOrder.stage == "plate", SalesOrder.stage_status != AWAITING_APPROVAL))
     mine = [k for k in PROCESSES if base.has_role(user, PROCESSES[k]["role"])]
     if mine:
         open_steps = select(OrderProcess.order_id).where(
@@ -551,3 +566,34 @@ def queue_condition(user: User):
     if base.has_role(user, "dispatch"):
         conds.append(and_(SalesOrder.stage == "dispatch", SalesOrder.dispatch_approval == "approved"))
     return or_(*conds) if conds else SalesOrder.id.is_(None)
+
+
+# ----------------------------------------------------------------------------- v2.66: plate approval
+
+
+def approve_plate(db: Session, user: User, o: SalesOrder, remarks: str | None, *, ip: str | None) -> SalesOrder:
+    if not production_permissions(user, o)["plate_approve"]:
+        raise ForbiddenError("Only Lallan Sir or the Boss can approve an order for plate, while it is waiting.")
+    before = (o.stage, o.stage_status)
+    o.stage_status = "pending"
+    base._event(db, o, user, "order.plate_approved", remarks=(remarks or "").strip() or None, frm=before, ip=ip)
+    base._notify(db, base.people_with_role(db, "designer_incharge"), type="order.plate",
+                 title=f"Approved for plate — {o.order_code}: {o.customer_name}",
+                 body=f"{o.product} × {o.quantity}. Send the plate.", order=o, actor=user)
+    return o
+
+
+def send_back_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: str | None) -> SalesOrder:
+    if not production_permissions(user, o)["plate_approve"]:
+        raise ForbiddenError("Only Lallan Sir or the Boss can send an order back from plate approval.")
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise ServiceError("Write what needs to be checked or corrected.", field="reason")
+    before = (o.stage, o.stage_status)
+    o.stage, o.stage_status = "sales_review", "pending_review"
+    o.sales_reviewed_by_id = o.sales_reviewed_at = None
+    base._event(db, o, user, "order.plate_sent_back", remarks=reason, frm=before, ip=ip)
+    base._notify(db, [o.salesperson_id], type="order.plate",
+                 title=f"Sent back before plate — {o.order_code}: {o.customer_name}",
+                 body=reason, order=o, actor=user)
+    return o

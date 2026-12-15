@@ -163,6 +163,10 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
         </div>
       ) : null)}
       {error && <div className="mb-2"><Alert>{error}</Alert></div>}
+      {order.can.plate_approve && <PlateApproval order={order} onDone={onDone} />}
+      {order.stage === "plate" && order.stage_status === "awaiting_approval" && !order.can.plate_approve && (
+        <p className="text-sm text-amber-700">Waiting for Lallan Sir&apos;s approval. After that the Designer In-charge sends the plate.</p>
+      )}
       {order.can.plate && (
         <div className="space-y-3 rounded-lg border border-slate-200 p-3">
           {vendors.length > 0 && (
@@ -191,10 +195,42 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
           </div>
         </div>
       )}
-      {!order.can.plate && order.stage === "plate" && (
-        <p className="text-sm text-slate-500">Waiting for Lallan Sir to process and send the plate. Printing opens after that.</p>
+      {!order.can.plate && order.stage === "plate" && order.stage_status !== "awaiting_approval" && (
+        <p className="text-sm text-slate-500">Approved — waiting for the Designer In-charge to send the plate. Printing opens after that.</p>
       )}
     </Card>
+  );
+}
+
+/** v2.66: Lallan Sir / the Boss approve the order for plate, or send it back to the salesperson. */
+function PlateApproval({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const act = async (kind: "approve" | "back") => {
+    if (kind === "back" && text.trim().length < 5) { setErr("Write why it is going back (at least 5 letters)."); return; }
+    setBusy(kind);
+    setErr(null);
+    try {
+      onDone(kind === "approve" ? await ordersService.plateApprove(order.id, text.trim()) : await ordersService.plateSendBack(order.id, text.trim()));
+      setText("");
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy("");
+    }
+  };
+  return (
+    <div className="mb-3 space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3">
+      <p className="text-sm font-medium text-amber-900">Approve this order for plate?</p>
+      <p className="text-xs text-amber-800">Check the approved design, payment and order details. After approval the Designer In-charge sends the plate.</p>
+      <TextAreaField label="Remarks (needed only to send back)" name="plate-approval" value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} rows={2} />
+      {err && <Alert>{err}</Alert>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button variant="secondary" loading={busy === "back"} disabled={!!busy} onClick={() => void act("back")}>Send back to salesperson</Button>
+        <Button loading={busy === "approve"} disabled={!!busy} onClick={() => void act("approve")}>Approve for plate</Button>
+      </div>
+    </div>
   );
 }
 

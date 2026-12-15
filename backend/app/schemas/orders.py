@@ -222,6 +222,7 @@ class OrderPermissions(BaseModel):
     decide_modify: bool = False  # v2.45
     modify_by_request: bool = False  # v2.45
     change_salesperson: bool = False  # v2.22
+    plate_approve: bool = False  # v2.66
     plate: bool = False
     download_design: bool = False
     pdf: bool = False  # v2.13

@@ -130,6 +130,7 @@ export interface OrderPermissions {
   set_pay_later?: boolean; // v2.37
   change_salesperson?: boolean; // v2.22
   plate: boolean;
+  plate_approve?: boolean; // v2.66: Lallan Sir / Boss
   download_design?: boolean;
   pdf?: boolean;
   make_bill?: boolean;
@@ -558,6 +559,10 @@ export const ordersService = {
   production: (id: number) => api<ProductionOverview>(`/orders/${id}/production`),
   setPlate: (id: number, status: string, vendor_id: number | null, remarks: string, vendor_sent_on?: string | null) =>
     api<Order>(`/orders/${id}/plate`, { method: "POST", body: { status, vendor_id, remarks: remarks || null, vendor_sent_on: vendor_sent_on || null } }),
+  plateApprove: (id: number, remarks?: string) =>
+    api<Order>(`/orders/${id}/plate-approve`, { method: "POST", body: { remarks: remarks || null } }),
+  plateSendBack: (id: number, reason: string) =>
+    api<Order>(`/orders/${id}/plate-send-back`, { method: "POST", body: { reason } }),
   updateProcess: (id: number, process: string, body: ProcessUpdate) =>
     api<ProductionOverview>(`/orders/${id}/processes/${process}`, { method: "POST", body }),
   skipProcess: (id: number, process: string, reason: string) =>

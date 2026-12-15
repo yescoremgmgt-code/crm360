@@ -1016,6 +1016,24 @@ def set_plate(order_id: int, payload: PlateIn, request: Request, user: CurrentUs
     return _out(db, user, o)
 
 
+@router.post("/orders/{order_id}/plate-approve", response_model=OrderOut)
+def plate_approve(order_id: int, payload: RemarksIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.66: Lallan Sir / the Boss approve the order for plate."""
+    o = svc.get_order(db, user, order_id)
+    prod.approve_plate(db, user, o, payload.remarks, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
+
+
+@router.post("/orders/{order_id}/plate-send-back", response_model=OrderOut)
+def plate_send_back(order_id: int, payload: ReasonIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.66: back to the salesperson's sales review, with the reason."""
+    o = svc.get_order(db, user, order_id)
+    prod.send_back_plate(db, user, o, payload.reason, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
+
+
 @router.post("/orders/{order_id}/processes/{process}", response_model=ProductionOverview)
 def update_process(order_id: int, process: str, payload: ProcessIn, request: Request, user: CurrentUser, db: DbDep):
     o = svc.get_order(db, user, order_id)

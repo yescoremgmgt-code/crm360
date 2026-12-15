@@ -594,11 +594,12 @@ def sales_approve(db: Session, user: User, o: SalesOrder, remarks: str | None, *
     before = (o.stage, o.stage_status)
     o.sales_reviewed_by_id, o.sales_reviewed_at = user.id, utcnow()
     o.sales_review_remarks = (remarks or "").strip() or None
-    o.stage, o.stage_status = "plate", "pending"
+    # v2.66: Lallan Sir (or the Boss) approves before the Designer In-charge sends the plate
+    o.stage, o.stage_status = "plate", "awaiting_approval"
     base._event(db, o, user, "order.sales_approved", remarks=o.sales_review_remarks, frm=before, ip=ip)
     base._notify(db, base.people_with_role(db, "plate"), type="order.plate",
-                 title=f"Ready for plate — {o.order_code}: {o.customer_name}",
-                 body=f"{o.product} × {o.quantity}. Salesperson review done.", order=o, actor=user)
+                 title=f"Approve for plate — {o.order_code}: {o.customer_name}",
+                 body=f"{o.product} × {o.quantity}. Salesperson review done — waiting for your approval.", order=o, actor=user)
     return o
 
 

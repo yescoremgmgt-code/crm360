@@ -7,6 +7,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Button, Card, Field, Modal, PageHeader, SelectField, Spinner, TextAreaField, cx } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/taskMeta";
+import { AllClientsReport } from "@/components/marketing/AllClientsReport";
 import { CreativePanel } from "@/components/marketing/CreativePanel";
 import { FundsPanel } from "@/components/marketing/FundsPanel";
 import {
@@ -52,6 +53,7 @@ export function MarketingDashboard({ role }: { role: Role }) {
   const [data, setData] = useState<MkDashboard | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [allReport, setAllReport] = useState(false); // v2.66
 
   const load = useCallback(() => {
     marketingService.dashboard({ month, person: who, q, low_funds: lowOnly }).then(setData).catch((e) => setError(errorMessage(e)));
@@ -62,7 +64,13 @@ export function MarketingDashboard({ role }: { role: Role }) {
   return (
     <>
       <PageHeader title="Marketing" subtitle="YCE Network — what each client gets every month, and what has been delivered"
-        actions={data ? <Button onClick={() => setAdding(true)}><Plus className="mr-1 h-4 w-4" />Add client</Button> : undefined} />
+        actions={data ? (
+          <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => setAllReport(true)}><FileText className="mr-1 h-4 w-4" />All clients report</Button>
+            <Button onClick={() => setAdding(true)}><Plus className="mr-1 h-4 w-4" />Add client</Button>
+          </div>
+        ) : undefined} />
+      <AllClientsReport open={allReport} onClose={() => setAllReport(false)} />
       {error && <div className="mb-3"><Alert>{error}</Alert></div>}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <MonthPicker month={month} onChange={setMonth} />
