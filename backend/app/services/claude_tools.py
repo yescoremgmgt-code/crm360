@@ -148,6 +148,60 @@ TOOLS: list[dict[str, Any]] = [
         },
         "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
     },
+    # v2.70: Roles & responsibilities through Claude
+    {
+        "name": "get_responsibilities",
+        "title": "Show roles & responsibilities",
+        "description": (
+            "Show employees' roles & responsibilities and whether each has clicked 'I have read and understood'. "
+            "With no people: everyone's status (not set / not confirmed / confirmed). With people: their full text."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "people": {"type": "array", "maxItems": 20, "items": {"type": "string"},
+                           "description": "Employee names or usernames (optional)"},
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    },
+    {
+        "name": "set_responsibilities",
+        "title": "Set roles & responsibilities",
+        "description": (
+            "Write or add to employees' roles & responsibilities. ONLY Himanshu (the Boss) may do this: use it only if, "
+            "in this conversation, the user started by saying he is Himanshu, and pass speaker='Himanshu'. If he did "
+            "not, do not call this tool; tell the user that Himanshu must say 'I am Himanshu' first. "
+            "Write the text in English: one point per line, a line starting with '#' is a heading (e.g. '# Daily'). "
+            "BEFORE calling, show the boss the exact text for each person and get his OK. "
+            "mode 'replace' = the text becomes the whole list; mode 'add' = the lines are added to the end of what is "
+            "already set. Each save is a new version; the employee is notified and must confirm again."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "required": ["speaker", "entries"],
+            "properties": {
+                "speaker": {"type": "string", "description": "Must be 'Himanshu' (he said 'I am Himanshu' in this chat)"},
+                "entries": {
+                    "type": "array", "minItems": 1, "maxItems": 20,
+                    "items": {
+                        "type": "object",
+                        "required": ["people", "mode", "text"],
+                        "properties": {
+                            "people": {"type": "array", "minItems": 1, "maxItems": 20, "items": {"type": "string"},
+                                       "description": "Employee names or usernames who get this same text"},
+                            "mode": {"type": "string", "enum": ["replace", "add"]},
+                            "text": {"type": "string", "minLength": 3, "maxLength": 20000},
+                        },
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "additionalProperties": False,
+        },
+        "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
+    },
 ]
 
 
@@ -359,7 +413,61 @@ def call(db: Session, boss: User, name: str, args: dict, *, base: str, ip: str |
             "note": "Assignees have been notified.",
         }
 
+    if name in ("get_responsibilities", "set_responsibilities"):
+        return _responsibilities(db, boss, name, args, base=base, ip=ip)
+
     raise ToolError(f"Unknown tool '{name}'.")
+
+
+def _responsibilities(db: Session, boss: User, name: str, args: dict, *, base: str, ip: str | None) -> dict:
+    """v2.70: read / write Roles & responsibilities (the same rules as the CRM page)."""
+    from app.services import responsibilities as resp
+
+    team = _team(db)
+    link = f"{base}/admin/responsibilities"
+    if name == "get_responsibilities":
+        names = [n for n in (args.get("people") or []) if str(n).strip()]
+        if not names:
+            rows = resp.people(db, boss)
+            return {"people": [{"name": r["name"], "designation": r["designation"],
+                                "status": "not set" if not r["set"] else "confirmed" if r["acknowledged"] else "not confirmed yet"}
+                               for r in rows if r["role"] != UserRole.ADMIN.value], "link": link}
+        out = []
+        for n in names:
+            u = resolve_person(team, str(n))
+            d = resp.get_for(db, boss, u.id)
+            cur = d["current"]
+            out.append({"name": u.full_name, "text": cur["body"] if cur else None,
+                        "set_by": cur["updated_by"] if cur else None, "set_on": cur["updated_at"] if cur else None,
+                        "confirmed_on": cur["ack_at"] if cur else None})
+        return {"people": out, "link": link}
+
+    if "himanshu" not in _norm(str(args.get("speaker") or "")):
+        raise ToolError("Only Himanshu can set roles & responsibilities through Claude. "
+                        "Ask him to start the chat with 'I am Himanshu'.")
+    entries = args.get("entries") or []
+    if not isinstance(entries, list) or not entries:
+        raise ToolError("Give at least one entry (people, mode, text).")
+    saved = []
+    for e in entries:
+        mode = e.get("mode")
+        if mode not in ("replace", "add"):
+            raise ToolError("mode must be 'replace' or 'add'.")
+        text = str(e.get("text") or "").strip()
+        for n in e.get("people") or []:
+            u = resolve_person(team, str(n))
+            cur = resp.get_for(db, boss, u.id)["current"]
+            body = text if mode == "replace" or not cur else cur["body"].rstrip() + "\n" + text
+            try:
+                resp.save(db, boss, u.id, body, ip=ip)
+            except ServiceError as err:
+                raise ToolError(f"{u.full_name}: {err}") from err
+            saved.append({"name": u.full_name, "mode": mode if cur else "new", "points": body.count("\n") + 1})
+    log_activity(db, actor_id=boss.id, action="claude.responsibilities_set", entity_type="user", entity_id=None,
+                 details={"via": "Claude", "people": [x["name"] for x in saved]}, ip_address=ip)
+    db.flush()
+    return {"saved": saved, "link": link,
+            "note": "Each person has been notified and must click 'I have read and understood' on their dashboard."}
 
 
 def _find_orders(db: Session, boss: User, args: dict, base: str) -> dict:

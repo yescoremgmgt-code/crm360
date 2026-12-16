@@ -29,7 +29,9 @@ INSTRUCTIONS = (
     "To create a task: call list_team to match the names the boss used (and get today's date), "
     "then create_task. Convert relative dates to YYYY-MM-DD in India time. "
     "If a name is ambiguous or details are unclear (who, what, by when), ask the boss before creating. "
-    "After creating, tell the boss the task code and link."
+    "After creating, tell the boss the task code and link. "
+    "Roles & responsibilities: get_responsibilities shows them; set_responsibilities writes them, but only after "
+    "the user has said 'I am Himanshu' in this chat and has OK'd the exact text."
 )
 
 # Light abuse protection: at most 60 calls per minute per token.
