@@ -400,12 +400,14 @@ def cmd_reset_password(args: argparse.Namespace) -> None:
         print(f"Password changed. Log in as '{user.username}'.")
 
 
-def cmd_backup(_: argparse.Namespace) -> None:
-    """Same backup as the Settings button: backups/<date>/coreteam360.dump + storage.zip, keeps 14."""
+def cmd_backup(args: argparse.Namespace) -> None:
+    """Same backup as the Settings button: backups/<date>/coreteam360.dump + files/ (only changed files take
+    space), 14 kept. --db-only: the database only (used before updates; 5 kept)."""
     from app.services.backup import create_backup
 
-    b = create_backup()
-    print(f"Backup {b['name']} saved ({b['database_bytes'] + b['files_bytes']:,} bytes).")
+    b = create_backup(with_files=not getattr(args, "db_only", False))
+    print(f"Backup {b['name']} saved: database {b['database_bytes']:,} bytes, "
+          f"files {b['files_count']:,} ({b['files_bytes']:,} new bytes).")
 
 
 def main() -> None:
@@ -440,6 +442,7 @@ def main() -> None:
     p.set_defaults(func=cmd_check_order_totals)
 
     p = sub.add_parser("backup", help="Back up the database and uploaded files (used by the daily timer)")
+    p.add_argument("--db-only", action="store_true", help="database only (the safety backup before an update)")
     p.set_defaults(func=cmd_backup)
 
     p = sub.add_parser("seed-team", help="Create departments and the six core team accounts")

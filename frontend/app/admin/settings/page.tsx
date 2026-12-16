@@ -165,16 +165,26 @@ function SystemCard() {
                   <li key={b.name} className="flex items-center justify-between gap-3 py-2">
                     <span className="font-mono text-xs text-slate-700">{b.name}</span>
                     <span className="text-xs text-slate-500">
-                      {formatDateTime(b.created_at)} · {formatSize(b.database_bytes + b.files_bytes)}
+                      {formatDateTime(b.created_at)} · {b.kind === "update" ? "before update · database " + formatSize(b.database_bytes) : `${formatSize(b.database_bytes + b.files_bytes)} new${b.files_total_bytes ? ` (files ${formatSize(b.files_total_bytes)})` : ""}`}
                     </span>
                   </li>
                 ))}
               </ul>
             )}
-            <p className="mt-3 text-xs text-slate-500">
-              Saved in the project&apos;s <span className="font-mono">backups</span> folder (latest 14 kept). Copy them
-              to a USB drive or cloud folder now and then. Restore with{" "}
-              <span className="font-mono">scripts\restore.ps1</span>.
+            {status.disk && (
+              <p className="mt-3 text-xs text-slate-600">
+                Disk: {formatSize(status.disk.disk_used)} used of {formatSize(status.disk.disk_total)} ·{" "}
+                <span className={status.disk.disk_free / status.disk.disk_total < 0.15 ? "font-semibold text-red-600" : ""}>
+                  {formatSize(status.disk.disk_free)} free
+                </span>{" "}
+                · uploaded files {formatSize(status.storage_bytes)} · backups {formatSize(status.disk.backups_bytes)}
+              </p>
+            )}
+            <p className="mt-2 text-xs text-slate-500">
+              Every night at 9:30 PM: the database plus the uploaded files as they were that day. Files that haven&apos;t
+              changed are not stored again, so 14 days of history take little extra space. Updates make a database-only
+              backup first (5 kept). Restore on the server with{" "}
+              <span className="font-mono">deploy/vps/restore-backup.sh</span>.
             </p>
           </div>
         </>

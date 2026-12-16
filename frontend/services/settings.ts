@@ -22,6 +22,9 @@ export interface BackupInfo {
   created_at: string;
   database_bytes: number;
   files_bytes: number;
+  files_total_bytes?: number;
+  files_count?: number;
+  kind?: "daily" | "update";
 }
 
 export interface SystemStatus {
@@ -41,6 +44,7 @@ export interface SystemStatus {
   pg_dump_found: boolean;
   backups: BackupInfo[];
   last_backup_at: string | null;
+  disk?: { disk_total: number; disk_used: number; disk_free: number; backups_bytes: number };
 }
 
 export interface DepartmentInput {

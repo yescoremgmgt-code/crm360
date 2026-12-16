@@ -290,7 +290,7 @@ ok "Firewall on: only SSH is open (the website goes through the Cloudflare tunne
 systemctl enable --now fail2ban >/dev/null 2>&1 || true
 
 cat > /etc/cron.d/coreteam360-backup <<EOF
-# Daily backup at 9:30 pm India time (database + uploaded files, newest 14 kept)
+# Daily backup at 9:30 pm India time (database + uploaded files; unchanged files are not stored again; 14 days kept)
 30 21 * * * $APP_USER cd $APP/backend && .venv/bin/python -m app.cli backup >> $APP/logs/backup.log 2>&1
 EOF
 chmod 644 /etc/cron.d/coreteam360-backup

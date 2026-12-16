@@ -21,7 +21,7 @@ echo "$OLD" > .deploy-previous
 git log --oneline "$OLD..$NEW" | head -20
 
 say "Safety backup before updating"
-(cd backend && .venv/bin/python -m app.cli backup) || fail "backup failed"
+(cd backend && .venv/bin/python -m app.cli backup --db-only) || fail "backup failed"  # v2.71.1: updates never touch uploaded files
 
 say "Getting the new files"
 git reset --hard --quiet "$NEW"

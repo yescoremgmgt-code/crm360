@@ -19,7 +19,7 @@ from app.services.errors import NotFoundError, ServiceError
 from app.websocket.hub import hub
 
 router = APIRouter(tags=["settings"])
-APP_VERSION = "2.71.0"
+APP_VERSION = "2.71.1"
 
 SessionDep = Annotated[UserSession, Depends(get_current_session)]
 
@@ -196,7 +196,8 @@ def system_status(_: AdminUser, db: DbDep):
         "online_users": len(hub.online_user_ids()),
         "pg_dump_found": backup_svc.find_pg_dump() is not None,
         "backups": backups[:10],
-        "last_backup_at": backups[0]["created_at"] if backups else None,
+        "disk": backup_svc.disk_usage(),  # v2.71.1
+        "last_backup_at": next((b["created_at"] for b in backups if b["kind"] == "daily"), None),
     }
 
 

@@ -54,6 +54,7 @@ install -d -o caddy -g caddy /var/log/caddy
 [ -f /etc/caddy/Caddyfile ] && cp /etc/caddy/Caddyfile "/etc/caddy/Caddyfile.bak.$(date +%Y%m%d%H%M%S)"
 sed -e "s|__DOMAIN__|$DOMAIN|g" -e "s|__EMAIL__|$EMAIL|g" "$APP/deploy/vps/Caddyfile.template" > /etc/caddy/Caddyfile
 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile >/dev/null || die "Caddyfile check failed (see above)"
+chown -R caddy:caddy /var/log/caddy   # v2.71.1: the check above (run as root) creates the log file as root
 ok "Config OK"
 
 say "4/5  Opening web ports and switching over"
