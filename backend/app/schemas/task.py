@@ -55,6 +55,11 @@ class TaskOut(BaseModel):
     updated_at: datetime
     submitted_at: datetime | None
     completed_at: datetime | None
+    # v2.68: part of a recurring task
+    series_id: int | None = None
+    series_label: str | None = None
+    series_status: str | None = None
+    occurrence_no: int | None = None
     archived_at: datetime | None
     milestones_total: int
     milestones_completed: int

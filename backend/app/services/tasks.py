@@ -153,7 +153,18 @@ def to_out(task: Task, on: date | None = None) -> TaskOut:
         archived_at=task.archived_at,
         milestones_total=total,
         milestones_completed=done,
+        **_series_fields(task),
     )
+
+
+def _series_fields(task: Task) -> dict:
+    """v2.68: recurring task info for the task card / page."""
+    if not task.series_id or task.series is None:
+        return {}
+    from app.services.task_series import label
+
+    return {"series_id": task.series_id, "series_label": label(task.series), "series_status": task.series.status,
+            "occurrence_no": task.occurrence_no}
 
 
 def _load_options():
@@ -224,14 +235,14 @@ def can_owner_edit(user: User, task: Task) -> bool:
     )
 
 
-def create_task(db: Session, admin: User, data, *, ip: str | None) -> Task:
+def create_task(db: Session, admin: User, data, *, ip: str | None, allow_any: bool = False) -> Task:
     """Create a task. `admin` is the creator: the boss, an employee adding a task for themselves, or an
     employee assigning a task to people the Boss allowed (services/task_assign.py)."""
     from app.services.task_assign import check_assignees
 
     by_employee = admin.role != UserRole.ADMIN.value
     assignees = _assignable_users(db, data.assignee_ids, admin)
-    if by_employee:
+    if by_employee and not allow_any:  # v2.68: management's recurring tasks may go to anyone
         check_assignees(db, admin, assignees)
     assigned = by_employee and any(u.id != admin.id for u in assignees)
     self_added = by_employee and not assigned

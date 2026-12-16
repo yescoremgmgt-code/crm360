@@ -4,6 +4,7 @@ import { AlertTriangle, CalendarClock, CalendarDays, CheckCircle2, ClipboardList
 import Link from "next/link";
 
 import { AnnouncementsCard } from "@/components/Announcements";
+import { MyResponsibilitiesCard } from "@/components/Responsibilities";
 import { useAuth } from "@/components/AuthProvider";
 import { OverdueBadge, PriorityBadge, StatusBadge } from "@/components/TaskBits";
 import { LeadReportCard } from "@/components/leads/LeadReportCard";
@@ -66,6 +67,7 @@ export default function EmployeeDashboard() {
     <>
       <PageHeader title={`Hello, ${firstName}`} subtitle={user.designation ?? "Your work at a glance"} />
       {user.work_roles?.includes("designer") && <DesignerAttendance mode="self" />}
+      <MyResponsibilitiesCard />
       <AnnouncementsCard />
       {user.work_roles?.includes("lead_reporter") && <div className="mb-4"><LeadReportCard base="/employee/lead-reports" /></div>}
       {user.work_roles?.includes("accounts") && <PaymentsToCheckBox />}

@@ -491,6 +491,7 @@ export const ordersService = {
   counts: () => api<OrderCounts>("/orders/counts"),
   get: (id: number) => api<Order>(`/orders/${id}`),
   create: (fields: OrderFields & { submit?: boolean; salesperson_id?: number | null; is_old?: boolean; old_order_no?: string | null; old_order_date?: string | null;
+    pay_later?: boolean; pay_later_reason?: string | null; // v2.68
     order_type?: "printing" | "digital"; repeat_of_id?: number | null }) =>
     api<Order>("/orders", { method: "POST", body: fields }),
   update: (id: number, fields: OrderFields & { remarks?: string | null }) =>

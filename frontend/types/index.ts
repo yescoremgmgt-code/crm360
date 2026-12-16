@@ -112,6 +112,11 @@ export interface Task {
   updated_at: string;
   submitted_at: string | null;
   completed_at: string | null;
+  /** v2.68: part of a recurring task */
+  series_id?: number | null;
+  series_label?: string | null;
+  series_status?: string | null;
+  occurrence_no?: number | null;
   archived_at: string | null;
   milestones_total: number;
   milestones_completed: number;

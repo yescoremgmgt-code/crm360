@@ -151,6 +151,10 @@ export function OrderForm({
   const [saving, setSaving] = useState<"" | "draft" | "submit">("");
   const [isOld, setIsOld] = useState(false);
   const [advance, setAdvance] = useState(emptyPayment());
+  // v2.68: credit order straight from the form — Boss, Satish Sir, Lallan Sir only
+  const canCredit = meta.is_management || meta.my_roles.includes("*");
+  const [credit, setCredit] = useState(false);
+  const [creditReason, setCreditReason] = useState("");
   const [oldNo, setOldNo] = useState("");
   const [oldDate, setOldDate] = useState("");
   const [history, setHistory] = useState<CustomerHit[]>([]);
@@ -207,13 +211,15 @@ export function OrderForm({
       if (mode === "create") {
         const hasProof = !!advance.file && Number(advance.amount) > 0;
         if (submit && !taxMode) throw new Error(`Choose 'Inclusive of tax' or 'Exclusive of tax' in the ${digital ? "Services" : "Products"} section.`);
-        if (submit && !hasProof && !digital) throw new Error("Attach the advance payment proof (Advance payment section) before submitting.");
+        if (submit && !hasProof && !digital && !credit) throw new Error("Attach the advance payment proof (Advance payment section) before submitting.");
+        if (credit && creditReason.trim().length < 3) throw new Error("Write a short reason for the credit order (Payment section).");
         // Save as a draft first, attach the advance proof, then submit (the server checks the proof).
         saved = await ordersService.create({
           ...payload,
           submit: false,
           salesperson_id: salespersonId ? Number(salespersonId) : null,
           order_type: orderType, repeat_of_id: repeatFrom?.id ?? null, // v2.54
+          ...(credit && canCredit ? { pay_later: true, pay_later_reason: creditReason.trim() } : {}), // v2.68
           ...(isOld && !digital ? { is_old: true, old_order_no: oldNo.trim() || null, old_order_date: oldDate || null } : {}),
         });
         try {
@@ -446,7 +452,21 @@ export function OrderForm({
               ? "If the client has already paid, attach the proof here. Payments can also be added later on the order."
               : "The advance payment proof is needed to submit the order. The order goes to a designer straight away; the payment is checked by the Boss, Accounts, Satish Sir or Lalan Sir."}
           </p>
-          <PaymentFields value={advance} onChange={setAdvance} />
+          {canCredit && !digital && !isOld && (
+            <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+              <label className="flex items-start gap-2 text-sm font-medium text-amber-900">
+                <input type="checkbox" className="mt-0.5" checked={credit} onChange={(e) => setCredit(e.target.checked)} />
+                <span>Payment later (credit order) — regular / credit customer; the order goes through every step without payment</span>
+              </label>
+              {credit && (
+                <div className="mt-2">
+                  <Field label="Reason *" name="pay_later_reason" value={creditReason} maxLength={500}
+                    placeholder="e.g. regular client, pays monthly" onChange={(e) => setCreditReason(e.target.value)} />
+                </div>
+              )}
+            </div>
+          )}
+          {!credit && <PaymentFields value={advance} onChange={setAdvance} />}
         </Section>
       )}
 

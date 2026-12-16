@@ -875,7 +875,7 @@ def create_order(db: Session, user: User, data, *, ip: str | None) -> SalesOrder
         sp_id = sp.id
     is_old = bool(getattr(data, "is_old", False))
     values = data.model_dump(exclude={"submit", "salesperson_id", "is_old", "old_order_no", "old_order_date",
-                                      "order_type", "repeat_of_id"}, exclude_unset=True)
+                                      "order_type", "repeat_of_id", "pay_later", "pay_later_reason"}, exclude_unset=True)
     # v2.54: Digital Marketing orders — only the Boss, Satish and Lalan
     digital = getattr(data, "order_type", None) == "digital"
     if digital:
@@ -914,6 +914,10 @@ def create_order(db: Session, user: User, data, *, ip: str | None) -> SalesOrder
     _event(db, o, user, "order.created", frm=("", ""), ip=ip,
            details={"salesperson_id": sp_id, **({"repeat_of": repeat_of.order_code} if repeat_of else {}),
                     **({"order_type": "Digital Marketing"} if digital else {})})
+    if getattr(data, "pay_later", None):  # v2.68: credit order chosen on the form
+        from app.services import order_payments as pay
+
+        pay.set_pay_later(db, user, o, True, getattr(data, "pay_later_reason", None), ip=ip)
     if data.submit:
         submit_order(db, user, o, ip=ip)
     return o
@@ -921,7 +925,13 @@ def create_order(db: Session, user: User, data, *, ip: str | None) -> SalesOrder
 
 def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None) -> SalesOrder:
     perms = permissions(user, o)
-    values = data.model_dump(exclude={"remarks", "order_type", "repeat_of_id"}, exclude_unset=True)
+    values = data.model_dump(exclude={"remarks", "order_type", "repeat_of_id", "pay_later", "pay_later_reason"},
+                             exclude_unset=True)
+    want_credit = getattr(data, "pay_later", None)
+    if want_credit is not None and bool(want_credit) != bool(o.pay_later):  # v2.68: switched on the edit form
+        from app.services import order_payments as pay
+
+        pay.set_pay_later(db, user, o, bool(want_credit), getattr(data, "pay_later_reason", None), ip=ip)
     if o.order_type == "digital":  # v2.54
         from app.services import dm_services
 

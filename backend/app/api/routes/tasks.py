@@ -2,6 +2,7 @@ from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Query, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.deps import AdminUser, CurrentUser, DbDep, client_ip
@@ -93,6 +94,51 @@ def create_task(payload: TaskCreate, request: Request, user: CurrentUser, db: Db
     task = svc.create_task(db, user, payload, ip=client_ip(request))
     db.commit()
     return _fresh(db, user, task.id)
+
+
+# ----------------------------------------------------------------------------- v2.68: recurring tasks
+
+class RepeatIn(BaseModel):
+    freq: str = Field(max_length=10)
+    every_n: int | None = None
+    weekdays: list[int] = Field(default_factory=list, max_length=7)
+    skip_weekdays: list[int] = Field(default_factory=list, max_length=7)
+    month_day: int | None = None
+    start_date: date | None = None
+    end_mode: str = Field(default="never", max_length=8)
+    end_count: int | None = None
+    end_date: date | None = None
+
+
+class RecurringCreate(TaskCreate):
+    repeat: RepeatIn
+
+
+@router.post("/recurring", status_code=status.HTTP_201_CREATED)
+def create_recurring(payload: RecurringCreate, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    """A repeating task: today's task is made now if it is due today, the rest each day at 07:00."""
+    from app.services import task_series
+
+    series, first = task_series.create_series(db, user, payload, payload.repeat.model_dump(), ip=client_ip(request))
+    db.commit()
+    return {"series": task_series.out(db, user, series), "task_id": first.id if first else None}
+
+
+@router.get("/recurring")
+def list_recurring(user: CurrentUser, db: DbDep) -> list[dict]:
+    from app.services import task_series
+
+    return task_series.list_for(db, user)
+
+
+@router.post("/recurring/{series_id}/{action}")
+def recurring_action(series_id: int, action: str, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    from app.services import task_series
+
+    s = task_series.get(db, user, series_id)
+    task_series.set_status(db, user, s, action, ip=client_ip(request))
+    db.commit()
+    return task_series.out(db, user, s)
 
 
 @router.get("/calendar", response_model=list[CalendarItem])

@@ -57,6 +57,33 @@ function toQuery(params: TaskQuery): string {
   return s ? `?${s}` : "";
 }
 
+/** v2.68: how a recurring task repeats. Weekdays: 0 = Monday ... 6 = Sunday. */
+export type RepeatInput = {
+  freq: "daily" | "weekly" | "monthly" | "every_n";
+  every_n?: number | null;
+  weekdays?: number[];
+  skip_weekdays?: number[];
+  month_day?: number | null;
+  start_date?: string | null;
+  end_mode: "never" | "count" | "until";
+  end_count?: number | null;
+  end_date?: string | null;
+};
+
+export type TaskSeries = {
+  id: number;
+  title: string;
+  label: string;
+  status: "active" | "paused" | "stopped" | "finished";
+  created_count: number;
+  done_count: number;
+  end_count: number | null;
+  start_date: string;
+  assignee_ids: number[];
+  created_by: string | null;
+  can_manage: boolean;
+};
+
 export const tasksService = {
   list: (params: TaskQuery = {}) => api<TaskList>(`/tasks${toQuery(params)}`),
   // v2.19: personal labels and stars
@@ -71,6 +98,12 @@ export const tasksService = {
   /** People the current user may assign tasks to (besides themselves). */
   assignable: () => api<UserBrief[]>("/tasks/assignable"),
   create: (input: TaskInput) => api<Task>("/tasks", { method: "POST", body: input }),
+  // v2.68: recurring tasks
+  createRecurring: (input: TaskInput & { repeat: RepeatInput }) =>
+    api<{ series: TaskSeries; task_id: number | null }>("/tasks/recurring", { method: "POST", body: input }),
+  recurring: () => api<TaskSeries[]>("/tasks/recurring"),
+  recurringAction: (id: number, action: "pause" | "resume" | "stop") =>
+    api<TaskSeries>(`/tasks/recurring/${id}/${action}`, { method: "POST" }),
   update: (id: number, input: Partial<TaskInput>) => api<Task>(`/tasks/${id}`, { method: "PATCH", body: input }),
   setStatus: (id: number, status: TaskStatus, note?: string) =>
     api<Task>(`/tasks/${id}/status`, { method: "POST", body: { status, note: note || null } }),

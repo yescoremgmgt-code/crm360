@@ -1,4 +1,5 @@
 import {
+  ScrollText,
   FileText,
   HardDrive,
   IndianRupee,
@@ -126,6 +127,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "Announcements", href: "/admin/announcements", icon: Megaphone },
   { label: "Activity Logs", href: "/admin/activity", icon: History },
   { label: "Employee Management", href: "/admin/employees", icon: UserCog },
+  { label: "Roles & responsibilities", href: "/admin/responsibilities", icon: ScrollText }, // v2.68
   { label: "Settings", href: "/admin/settings", icon: Settings },
 ];
 
@@ -148,6 +150,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Marketing", href: "/employee/marketing", icon: Megaphone, feature: "marketing" }, // v2.39
   { label: "Order Pipeline", href: "/employee/orders/pipeline", icon: LayoutGrid, roles: ["management", "design_escalation"] },
   { label: "Vendors", href: "/employee/vendors", icon: Factory, roles: ["management"] },
+  { label: "Roles & responsibilities", href: "/employee/responsibilities", icon: ScrollText, roles: ["management"] }, // v2.68
   { label: "Vendors Board", href: "/employee/boards/vendors", icon: Truck, roles: ["management"] },
   { label: "Paper Stock", href: "/employee/paper-stock", icon: Boxes, roles: ["paper"] }, // v2.33
   { label: "Designers Board", href: "/employee/boards/designers", icon: Palette, roles: ["management", "designer_incharge"] },

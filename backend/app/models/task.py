@@ -104,8 +104,12 @@ class Task(Base):
     archived_by_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("users.id", ondelete="SET NULL")
     )
+    # v2.68: created automatically by a recurring task series
+    series_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("task_series.id", ondelete="SET NULL"))
+    occurrence_no: Mapped[int | None] = mapped_column(Integer)
 
     created_by: Mapped[User] = relationship(foreign_keys=[created_by_id])
+    series: Mapped["TaskSeries | None"] = relationship("TaskSeries", foreign_keys=[series_id])  # noqa: F821
     assigner: Mapped[User | None] = relationship(foreign_keys=[assigner_id])
     department: Mapped[Department | None] = relationship()
     assignees: Mapped[list["TaskAssignee"]] = relationship(

@@ -142,6 +142,9 @@ class OrderFields(BaseModel):
 
 class OrderCreate(OrderFields):
     submit: bool = False  # False = save as draft
+    # v2.68: credit order straight from the form (Boss, Satish Sir, Lallan Sir only)
+    pay_later: bool | None = None
+    pay_later_reason: str | None = Field(default=None, max_length=500)
     # v2.8: an older order being entered now (no call timer, no delay alerts, past dates allowed)
     is_old: bool = False
     old_order_no: str | None = Field(default=None, max_length=30)
@@ -153,6 +156,8 @@ class OrderCreate(OrderFields):
 
 class OrderUpdate(OrderFields):
     remarks: str | None = Field(default=None, max_length=2000)  # required when management modifies
+    pay_later: bool | None = None  # v2.68
+    pay_later_reason: str | None = Field(default=None, max_length=500)
 
 
 class RejectIn(BaseModel):

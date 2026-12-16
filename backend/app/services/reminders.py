@@ -150,6 +150,12 @@ def _watch_orders_once() -> None:
 
         if watch_bank(db):
             db.commit()
+        from app.services.task_series import run_due as run_series
+
+        made = run_series(db)  # v2.68: recurring tasks, each day from 07:00
+        db.commit()
+        if made:
+            logger.info("Recurring tasks created: %s", made)
         if lead["reminded"] or lead["missed"]:
             logger.info("Lead report watch: %s", lead)
         if delayed:

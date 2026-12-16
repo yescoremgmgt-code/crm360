@@ -1,0 +1,50 @@
+# Yes Print CRM 360 - Caddy web server (v2.67). Serves the CRM straight from this VPS with free,
+# automatic HTTPS (Let's Encrypt). Written to /etc/caddy/Caddyfile by go-direct.sh; __DOMAIN__ is replaced.
+{
+	email __EMAIL__
+}
+
+__DOMAIN__ {
+	# Backend: API, live updates (websocket), downloads/uploads, Claude connection
+	@backend path /api/* /mcp /mcp/* /oauth/* /.well-known/oauth-authorization-server* /.well-known/oauth-protected-resource*
+	handle @backend {
+		request_body {
+			max_size 200MB
+		}
+		reverse_proxy 127.0.0.1:8000 {
+			# never trust a visitor-supplied "Cloudflare" IP header (the backend reads it for logs and login limits)
+			header_up -CF-Connecting-IP
+		}
+	}
+
+	# Website (pages, scripts, the Android app link file)
+	handle {
+		reverse_proxy 127.0.0.1:3000 {
+			header_up -CF-Connecting-IP
+		}
+	}
+
+	# compress text only (files and videos are already compressed)
+	encode {
+		zstd
+		gzip
+		match {
+			header Content-Type text/*
+			header Content-Type application/json*
+			header Content-Type application/javascript*
+			header Content-Type image/svg+xml*
+		}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/crm.log {
+			roll_size 20MiB
+			roll_keep 5
+		}
+	}
+}

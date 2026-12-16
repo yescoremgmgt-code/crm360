@@ -42,6 +42,7 @@ from app.models.integration import AppSetting, OAuthClient, OAuthCode, OAuthToke
 from app.models.billing import BillEditRequest, BillingProfile, Invoice, InvoiceItem, InvoiceVersion
 from app.models.leads import LeadReport, LeadReportFund, LeadReportRow
 from app.models.user import Department, PushSubscription, TaskAssignTarget, User, UserSession
+from app.models.recurring import TaskSeries, UserResponsibility  # v2.68
 
 __all__ = [
     "Base",
@@ -128,4 +129,6 @@ __all__ = [
     "MkItem",
     "MkMetric",
     "MkPlan",
+    "TaskSeries",
+    "UserResponsibility",
 ]

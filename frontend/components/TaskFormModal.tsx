@@ -5,6 +5,7 @@ import { Check, Paperclip, Plus, Trash2, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
 import { VoiceBox } from "@/components/VoiceBox";
+import { REPEAT_DEFAULT, RepeatSection, repeatPayload, type RepeatState } from "@/components/RepeatSection";
 import { Alert, Avatar, Button, cx, Field, Modal, SelectField, TextAreaField } from "@/components/ui";
 import { ACCEPT, formatSize, MAX_MB } from "@/components/AttachmentsSection";
 import { useAuth } from "@/components/AuthProvider";
@@ -88,6 +89,14 @@ export function TaskFormModal({ task, defaultAssigneeIds = [], selfUserId, assig
   const [files, setFiles] = useState<File[]>([]);
   const [created, setCreated] = useState<Task | null>(null);
   const [progressNote, setProgressNote] = useState<string | null>(null);
+  // v2.68: one time or recurring (new tasks only)
+  const [repeat, setRepeat] = useState<RepeatState>(REPEAT_DEFAULT);
+  const [seriesMade, setSeriesMade] = useState<string | null>(null);
+  const canRepeatAnyone = !!me && (me.role === "admin" || (me.work_roles ?? []).includes("management"));
+  const repeatBlocked =
+    repeat.mode !== "once" && !canRepeatAnyone && me && (form.assignee_ids.length !== 1 || form.assignee_ids[0] !== me.id)
+      ? "You can make a recurring task for yourself only. Ask Lallan Sir, Satish Sir or the Boss to set one for someone else."
+      : null;
 
   useEffect(() => {
     if (selfMode) return; // employees don't pick people or departments
@@ -131,7 +140,7 @@ export function TaskFormModal({ task, defaultAssigneeIds = [], selfUserId, assig
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
-    if (dateError) return;
+    if (dateError && repeat.mode === "once") return;
     setSaving(true);
     setError(null);
     const payload: TaskInput = {
@@ -168,7 +177,23 @@ export function TaskFormModal({ task, defaultAssigneeIds = [], selfUserId, assig
         onSaved(await tasksService.update(task.id, changes));
         return;
       }
-      const saved = await tasksService.create(payload);
+      let saved: Task;
+      const rep = repeatPayload(repeat, form.start_date);
+      if (typeof rep === "string") {
+        setError({ message: rep });
+        return;
+      }
+      if (rep) {
+        const made = await tasksService.createRecurring({ ...payload, due_date: null, repeat: rep });
+        if (!made.task_id) {
+          // not due today: the first task comes on its day
+          setSeriesMade(`Recurring task set: ${made.series.label}. The first task will be created on its day at 7:00 AM.`);
+          return;
+        }
+        saved = await tasksService.get(made.task_id);
+      } else {
+        saved = await tasksService.create(payload);
+      }
       const failed: string[] = [];
       for (const [i, file] of files.entries()) {
         setProgressNote(`Uploading ${i + 1} of ${files.length}: ${file.name}`);
@@ -203,7 +228,9 @@ export function TaskFormModal({ task, defaultAssigneeIds = [], selfUserId, assig
       title={task ? `Edit ${task.task_code}` : selfMode ? "Add my task" : assignMode ? "Assign a task" : "Create task"}
       onClose={onClose}
       footer={
-        created ? (
+        seriesMade ? (
+          <Button onClick={onClose}>Done</Button>
+        ) : created ? (
           <Button onClick={() => onSaved(created)}>Done</Button>
         ) : (
         <>
@@ -214,7 +241,7 @@ export function TaskFormModal({ task, defaultAssigneeIds = [], selfUserId, assig
             type="submit"
             form="task-form"
             loading={saving}
-            disabled={form.title.trim().length < 3 || form.assignee_ids.length === 0 || !!dateError}
+            disabled={form.title.trim().length < 3 || form.assignee_ids.length === 0 || (!!dateError && repeat.mode === "once") || !!repeatBlocked}
           >
             {task ? "Save changes" : selfMode ? "Add task" : "Create & assign"}
           </Button>
@@ -223,6 +250,7 @@ export function TaskFormModal({ task, defaultAssigneeIds = [], selfUserId, assig
       }
     >
       <form id="task-form" onSubmit={onSubmit} className="space-y-5">
+        {seriesMade && <Alert tone="green">{seriesMade}</Alert>}
         {error && !["title", "assignee_ids", "due_date"].includes(error.field ?? "") && <Alert>{error.message}</Alert>}
         {draft && !task && <VoiceDraftNotice draft={draft} employees={employees} picked={form.assignee_ids}
           onPick={(id) => setForm((f) => ({ ...f, assignee_ids: f.assignee_ids.includes(id) ? f.assignee_ids : [...f.assignee_ids, id] }))} />}
@@ -314,6 +342,8 @@ export function TaskFormModal({ task, defaultAssigneeIds = [], selfUserId, assig
             error={dateError ?? fieldError("due_date")}
           />
         </div>
+
+        {!task && <RepeatSection value={repeat} onChange={setRepeat} blockedNote={repeatBlocked} />}
 
         <TextAreaField label="Description" name="description" value={form.description} onChange={(e) => set("description", e.target.value)} rows={3} />
         <TextAreaField

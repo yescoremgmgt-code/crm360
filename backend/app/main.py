@@ -27,6 +27,7 @@ from app.api.routes import (
     product_list as product_list_routes,
     ledger as ledger_routes,
     menu_prefs as menu_prefs_routes,
+    responsibilities as responsibilities_routes,
     creative_analytics as creative_analytics_routes,
     designer_attendance as designer_attendance_routes,
     task_labels as task_labels_routes,
@@ -73,7 +74,7 @@ async def lifespan(_: "FastAPI"):
 app = FastAPI(
     title="Yes Print CRM 360 API",
     description="Company Management & Task Accountability System",
-    version="2.66.1",
+    version="2.68.0",
     # Interactive API docs only in development.
     docs_url=None if settings.is_production else "/api/docs",
     redoc_url=None,
@@ -180,6 +181,7 @@ app.include_router(marketing_routes.router, prefix=API_PREFIX)  # v2.39
 app.include_router(product_list_routes.router, prefix=API_PREFIX)  # v2.42
 app.include_router(ledger_routes.router, prefix=API_PREFIX)  # v2.54: client ledger + GST reports
 app.include_router(menu_prefs_routes.router, prefix=API_PREFIX)  # v2.59: each user's side menu
+app.include_router(responsibilities_routes.router, prefix=API_PREFIX)  # v2.68
 app.include_router(creative_analytics_routes.router, prefix=API_PREFIX)  # v2.46
 # Claude connection: served at the site root (/mcp, /oauth/*, /.well-known/*), boss-only.
 app.include_router(oauth_routes.router)

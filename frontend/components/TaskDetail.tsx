@@ -1,5 +1,6 @@
 "use client";
 
+import { SeriesBanner } from "@/components/RepeatSection";
 import { Archive, ArrowLeft, CalendarDays, Gauge, Pencil, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
@@ -170,6 +171,11 @@ export function TaskDetail({ taskId, role }: { taskId: number; role: "admin" | "
       {actionError && (
         <div className="mb-4">
           <Alert>{actionError}</Alert>
+        </div>
+      )}
+      {task.series_id && task.series_label && (
+        <div className="mb-4">
+          <SeriesBanner seriesId={task.series_id} label={task.series_label} status={task.series_status ?? "active"} occurrence={task.occurrence_no} />
         </div>
       )}
 

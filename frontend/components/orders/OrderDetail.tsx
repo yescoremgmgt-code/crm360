@@ -339,6 +339,9 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
         </Card>
       </div>
 
+      {/* v2.68: credit order box above the tabs, so it's visible whichever tab is open */}
+      {(o.pay_later || o.can.set_pay_later) && <CreditOrderBox o={o} onSaved={(x) => setOrder(x)} />}
+
       <OrderTabs
         stage={o.stage}
         counts={{ files: files.length, timeline: events.length }}
@@ -356,9 +359,6 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
           ),
           payments: (
             <div className="space-y-4">
-              {(o.pay_later || o.can.set_pay_later) && (
-                <CreditOrderBox o={o} onSaved={(x) => setOrder(x)} />
-              )}
               {o.stage !== "sales" || o.stage_status !== "draft" || o.can.submit ? (
                 <PaymentsPanel
                   order={o}
