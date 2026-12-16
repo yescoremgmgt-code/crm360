@@ -88,12 +88,17 @@ html.dark .ring-white { --tw-ring-color: #15181e; }
 /* ---- Printed bill (v2.17.4): darker, slightly bolder text so it prints clearly ----
    To change how the printed bill looks, edit only this block. */
 @media print {
-  .bill-print,
-  .bill-print * {
+  /* v2.71: Modern / Bold bills keep their colours when printed or saved as PDF */
+  .bill-themed, .bill-themed * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .bill-print:not(.bill-themed),
+  .bill-print:not(.bill-themed) * {
     color: #000 !important;                 /* all text black instead of light grey */
     border-color: #6b7280 !important;       /* darker table lines */
   }
-  .bill-print {
+  .bill-print:not(.bill-themed) {
     font-weight: 500;                       /* a little heavier than normal */
     -webkit-text-stroke: 0.15px #000;       /* thickens thin letters slightly (0 = off) */
   }

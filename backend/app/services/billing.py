@@ -144,7 +144,13 @@ def can_view(u: User, inv: Invoice, order: SalesOrder | None) -> bool:
 
 PROFILE_FIELDS = ("legal_name", "trade_name", "address", "state", "state_code", "gstin", "pan", "phone", "email",
                   "bank_name", "account_name", "account_no", "ifsc", "branch", "upi_id", "invoice_prefix",
-                  "default_hsn", "default_gst", "terms", "estimate_terms", "is_active")
+                  "default_hsn", "default_gst", "terms", "estimate_terms", "is_active",
+                  "theme_design", "theme_color", "show_bank")  # v2.71
+THEME_DESIGNS = ("classic", "modern", "bold")
+THEME_PRESETS = {  # v2.71: ready-made bill colours
+    "Navy": "#1e3a8a", "Royal blue": "#2563eb", "Teal": "#0f766e", "Emerald": "#047857", "Purple": "#6d28d9",
+    "Magenta": "#be185d", "Red": "#b91c1c", "Orange": "#c2410c", "Charcoal": "#334155",
+}
 
 
 def profiles(db: Session) -> list[BillingProfile]:
@@ -176,6 +182,18 @@ def save_profile(db: Session, admin: User, business: str, data: dict, *, ip: str
             raise ServiceError("Prefix: up to 10 capital letters, numbers or dashes (e.g. YP).", field="invoice_prefix")
     if data.get("ifsc"):
         data["ifsc"] = data["ifsc"].upper()
+    if "theme_design" in data and data["theme_design"] not in THEME_DESIGNS:  # v2.71
+        raise ServiceError("Choose Classic, Modern or Bold.", field="theme_design")
+    if data.get("theme_color"):
+        data["theme_color"] = data["theme_color"].lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", data["theme_color"]):
+            raise ServiceError("Pick a colour.", field="theme_color")
+    elif "theme_color" in data:
+        data["theme_color"] = None
+    if "show_bank" in data and data["show_bank"] is None:
+        del data["show_bank"]
+    if "theme_design" in data and data["theme_design"] is None:
+        del data["theme_design"]
     if "default_gst" in data and int(Decimal(str(data["default_gst"]))) not in GST_RATES:
         raise ServiceError("GST rate must be 0, 5, 12, 18 or 28.", field="default_gst")
     p = db.get(BillingProfile, business)
@@ -207,7 +225,7 @@ def save_profile(db: Session, admin: User, business: str, data: dict, *, ip: str
 
 def profile_out(p: BillingProfile) -> dict:
     out = {k: getattr(p, k) for k in PROFILE_FIELDS}
-    out.update(business=p.business, business_label=BUSINESSES[p.business])
+    out.update(business=p.business, business_label=BUSINESSES[p.business], logo_file=p.logo_file)
     return out
 
 

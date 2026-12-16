@@ -5,17 +5,19 @@ import { useEffect, useRef, useState } from "react";
 
 import { Alert, Badge, Button, Card, Field, Modal, SelectField, TextAreaField } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
+import { BillLookSection, type Look } from "@/components/bills/BillLookSection";
 import { billsService, type BillingProfile, type BusinessRow, type StateOpt } from "@/services/bills";
 
-type Form = Record<keyof Omit<BillingProfile, "business" | "business_label" | "is_active" | "default_gst">, string> & {
+type Form = Record<keyof Omit<BillingProfile, "business" | "business_label" | "is_active" | "default_gst" | "theme_design" | "theme_color" | "show_bank" | "logo_file">, string> & {
   default_gst: string;
   is_active: boolean;
-};
+} & Look; // v2.71
 
 const EMPTY: Form = {
   legal_name: "", trade_name: "", address: "", state: "", state_code: "", gstin: "", pan: "", phone: "", email: "",
   bank_name: "", account_name: "", account_no: "", ifsc: "", branch: "", upi_id: "", invoice_prefix: "", default_hsn: "",
   default_gst: "18", terms: "", estimate_terms: "", is_active: true,
+  theme_design: "classic", theme_color: "", show_bank: true, // v2.71
 };
 
 /** Boss: seller details printed on bills, one set per business. */
@@ -32,6 +34,9 @@ export function BillingSettingsCard() {
   const [sig, setSig] = useState<number | null>(null);
   const [sigBusy, setSigBusy] = useState(false);
   const sigInput = useRef<HTMLInputElement>(null);
+  // v2.71: bill look
+  const [presets, setPresets] = useState<Record<string, string>>({});
+  const [logoFile, setLogoFile] = useState<string | null>(null);
 
   async function uploadSig(file: File | undefined) {
     if (!file) return;
@@ -63,7 +68,7 @@ export function BillingSettingsCard() {
   }
 
   useEffect(() => {
-    billsService.settings().then((r) => { setRows(r.businesses); setStates(r.states); setRates(r.gst_rates); setSig(r.signature ?? null); }).catch((e) => setError(errorMessage(e)));
+    billsService.settings().then((r) => { setRows(r.businesses); setStates(r.states); setRates(r.gst_rates); setSig(r.signature ?? null); setPresets(r.theme_presets ?? {}); }).catch((e) => setError(errorMessage(e)));
   }, []);
 
   function open(b: BusinessRow) {
@@ -72,10 +77,11 @@ export function BillingSettingsCard() {
     for (const k of Object.keys(EMPTY) as (keyof Form)[]) {
       const v = (p as Record<string, unknown>)[k];
       if (v === undefined || v === null) continue;
-      (next as Record<string, unknown>)[k] = k === "is_active" ? Boolean(v) : k === "default_gst" ? String(Number(v)) : String(v);
+      (next as Record<string, unknown>)[k] = k === "is_active" || k === "show_bank" ? Boolean(v) : k === "default_gst" ? String(Number(v)) : String(v);
     }
     if (!b.profile && b.key === "yes_print") next.invoice_prefix = "YP";
     setF(next);
+    setLogoFile(b.profile?.logo_file ?? null);
     setEdit(b);
     setError(null);
     setMsg(null);
@@ -192,6 +198,22 @@ export function BillingSettingsCard() {
             Bills can be made for this business
           </label>
         </div>
+        {edit && (
+          <BillLookSection
+            business={edit.key}
+            saved={!!edit.profile}
+            look={{ theme_design: f.theme_design, theme_color: f.theme_color, show_bank: f.show_bank }}
+            onLook={(l) => setF({ ...f, ...l })}
+            seller={{ ...(f as unknown as Partial<BillingProfile>), business: edit.key, default_gst: Number(f.default_gst), logo_file: logoFile }}
+            presets={presets}
+            signature={sig}
+            onLogoChanged={(file) => {
+              setLogoFile(file);
+              setRows((rs) => rs?.map((r) => (r.key === edit.key && r.profile ? { ...r, profile: { ...r.profile, logo_file: file } } : r)) ?? rs);
+              setMsg(file ? "Logo saved." : "Logo removed.");
+            }}
+          />
+        )}
         {error && <div className="mt-3"><Alert>{error}</Alert></div>}
       </Modal>
     </Card>

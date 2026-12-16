@@ -34,6 +34,11 @@ class BillingProfile(Base):
     default_gst: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False, default=Decimal("18"))
     terms: Mapped[str | None] = mapped_column(Text)
     estimate_terms: Mapped[str | None] = mapped_column(Text)  # v2.12: default terms on new estimates
+    # v2.71: the bill's look (copied onto each NEW bill when it is made; older bills keep the classic look)
+    theme_design: Mapped[str] = mapped_column(String(10), nullable=False, default="classic")  # classic|modern|bold
+    theme_color: Mapped[str | None] = mapped_column(String(7))  # "#1e3a8a"
+    logo_file: Mapped[str | None] = mapped_column(String(80))  # storage/branding/logo-<business>-<n>.png
+    show_bank: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))

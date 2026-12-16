@@ -27,6 +27,11 @@ export interface BillingProfile {
   terms: string | null;
   estimate_terms?: string | null;
   is_active: boolean;
+  // v2.71: the bill's look (copied onto each bill when it is made; missing on older bills = classic)
+  theme_design?: "classic" | "modern" | "bold";
+  theme_color?: string | null;
+  show_bank?: boolean;
+  logo_file?: string | null;
 }
 
 export interface BusinessRow { key: string; label: string; profile: Partial<BillingProfile> | null }
@@ -206,7 +211,14 @@ function qs(q: Record<string, unknown>): string {
 
 export const billsService = {
   meta: () => api<BillMeta>("/bills/meta"),
-  settings: () => api<{ businesses: BusinessRow[]; states: StateOpt[]; gst_rates: number[]; signature?: number | null }>("/bills/settings"),
+  settings: () => api<{ businesses: BusinessRow[]; states: StateOpt[]; gst_rates: number[]; signature?: number | null; theme_presets?: Record<string, string> }>("/bills/settings"),
+  // v2.71: each business's logo
+  uploadLogo: (business: string, file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiUpload<{ logo_file: string }>(`/bills/logo/${business}`, form);
+  },
+  removeLogo: (business: string) => api<{ logo_file: null }>(`/bills/logo/${business}`, { method: "DELETE" }),
   uploadSignature: (file: File) => {
     const form = new FormData();
     form.append("file", file);

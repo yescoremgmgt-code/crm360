@@ -73,13 +73,17 @@ class ProfileIn(BaseModel):
     terms: str | None = Field(default=None, max_length=2000)
     estimate_terms: str | None = Field(default=None, max_length=4000)  # v2.12
     is_active: bool | None = None
+    # v2.71: the bill's look
+    theme_design: str | None = Field(default=None, max_length=10)
+    theme_color: str | None = Field(default=None, max_length=7)
+    show_bank: bool | None = None
 
 
 def _profiles(db) -> dict:
     saved = {p.business: svc.profile_out(p) for p in svc.profiles(db)}
     return {"businesses": [{"key": k, "label": v, "profile": saved.get(k)} for k, v in svc.BUSINESSES.items()],
             "states": [{"code": c, "name": n} for c, n in svc.STATES.items()], "gst_rates": list(svc.GST_RATES),
-            "signature": signature_version()}
+            "signature": signature_version(), "theme_presets": svc.THEME_PRESETS}
 
 
 @router.get("/bills/meta")
@@ -108,6 +112,99 @@ def signature_version() -> int | None:
     """Changes whenever the signature is replaced (used to refresh it on screen); None when there is none."""
     f = _signature_file()
     return int(f.stat().st_mtime) if f.is_file() else None
+
+
+# ----------------------------------------------------------------------------- v2.71: each business's logo
+
+LOGO_RE = r"logo-[a-z_]{2,20}-[0-9]{9,13}\.png"
+
+
+def _branding_dir():
+    from pathlib import Path
+
+    from app.core.config import get_settings
+
+    return Path(get_settings().storage_dir) / "branding"
+
+
+@router.get("/bills/logo/{name}")
+def get_logo(name: str, user: CurrentUser):
+    """A logo file. Old files are kept, so each bill keeps the logo it was made with."""
+    import re
+
+    from fastapi.responses import FileResponse
+
+    from app.services.errors import NotFoundError
+
+    f = _branding_dir() / name
+    if not re.fullmatch(LOGO_RE, name) or not f.is_file():
+        raise NotFoundError("Logo not found.")
+    return FileResponse(f, media_type="image/png", headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                                             "X-Content-Type-Options": "nosniff"})
+
+
+@router.post("/bills/logo/{business}")
+async def upload_logo(business: str, request: Request, admin: AdminUser, db: DbDep, file: UploadFile = File(...)) -> dict:
+    """The Boss uploads the logo for one business. Used on bills made from now on."""
+    import io
+    import time
+
+    from PIL import Image, UnidentifiedImageError
+
+    from app.models import BillingProfile
+    from app.services.activity import log_activity
+    from app.services.errors import NotFoundError, ServiceError
+
+    p = db.get(BillingProfile, business)
+    if p is None:
+        raise NotFoundError("Save this business's billing details first.")
+    data = await file.read(5 * 1024 * 1024 + 1)
+    if len(data) > 5 * 1024 * 1024:
+        raise ServiceError("The logo is too big. Use one under 5 MB.", field="file")
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except (UnidentifiedImageError, OSError):
+        raise ServiceError("Upload the logo as a PNG or JPG picture.", field="file") from None
+    if img.format not in ("PNG", "JPEG", "WEBP"):
+        raise ServiceError("Upload a PNG or JPG picture.", field="file")
+    had_alpha = img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info)
+    img = img.convert("RGBA")
+    if not had_alpha:  # a JPG / flat picture: make the white background see-through
+        img.putdata([(r, g, b, 0) if r > 240 and g > 240 and b > 240 else (r, g, b, a) for r, g, b, a in img.getdata()])
+    bbox = img.getbbox()
+    if bbox is None:
+        raise ServiceError("The picture looks blank.", field="file")
+    img = img.crop(bbox)
+    img.thumbnail((800, 400))
+    folder = _branding_dir()
+    folder.mkdir(parents=True, exist_ok=True)
+    name = f"logo-{business}-{int(time.time() * 1000)}.png"
+    tmp = folder / (name + ".tmp")
+    img.save(tmp, format="PNG", optimize=True)
+    tmp.replace(folder / name)
+    p.logo_file = name
+    log_activity(db, actor_id=admin.id, action="bills.logo_uploaded", entity_type="billing_profile", entity_id=None,
+                 details={"business": svc.BUSINESSES.get(business, business), "file": name}, ip_address=client_ip(request))
+    db.commit()
+    return {"logo_file": name}
+
+
+@router.delete("/bills/logo/{business}")
+def remove_logo(business: str, request: Request, admin: AdminUser, db: DbDep) -> dict:
+    """No logo on bills made from now on (the file is kept for older bills)."""
+    from app.models import BillingProfile
+    from app.services.activity import log_activity
+    from app.services.errors import NotFoundError
+
+    p = db.get(BillingProfile, business)
+    if p is None:
+        raise NotFoundError("Unknown business.")
+    p.logo_file = None
+    log_activity(db, actor_id=admin.id, action="bills.logo_removed", entity_type="billing_profile", entity_id=None,
+                 details={"business": svc.BUSINESSES.get(business, business)}, ip_address=client_ip(request))
+    db.commit()
+    return {"logo_file": None}
 
 
 @router.get("/bills/signature")
