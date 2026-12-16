@@ -234,7 +234,11 @@ def bill_blocked(db: Session, o: SalesOrder, user: User | None = None) -> str | 
         return "Submit the order first."
     if o.amount_total is None:
         return "The order has no amount yet."
-    # v2.58: everyone — including the Boss, Satish and Lalan — bills only after the final payment is verified
+    # v2.58: salespeople bill only after the final payment is verified.
+    # v2.69 (Boss, 16 Dec 2026): the Boss, Lallan Sir and Satish Sir (management) may bill before full payment;
+    # the bill stays clean and the balance stays in the client ledger.
+    if user is not None and is_manager(user):
+        return None
     paid = order_payments.summary(db, o)["verified"]
     if paid < o.amount_total:
         left = o.amount_total - paid
@@ -404,13 +408,21 @@ def create(db: Session, user: User, data: dict, *, ip: str | None) -> Invoice:
     )
     db.add(inv)
     db.flush()
+    unpaid = None  # v2.69: billed before full payment (management only) — noted in the log
+    if order is not None and order.amount_total is not None:
+        from app.services import order_payments
+
+        left = order.amount_total - order_payments.summary(db, order)["verified"]
+        if left > 0:
+            unpaid = str(left)
     for pos, ln in enumerate(lines):
         db.add(InvoiceItem(invoice_id=inv.id, position=pos, **ln))
     db.flush()
 
     log_activity(db, actor_id=user.id, action="billing.invoice_created", entity_type="invoice", entity_id=inv.id,
                  details={"invoice_no": inv.invoice_no, "business": BUSINESSES[business], "customer": name,
-                          "order": order.order_code if order else None, "grand_total": str(inv.grand_total)}, ip_address=ip)
+                          "order": order.order_code if order else None, "grand_total": str(inv.grand_total),
+                          "unpaid_at_billing": unpaid}, ip_address=ip)
     if order is not None:
         # v2.16: the bill is its own record — nothing on the order changes; the timeline just notes it.
         order_svc._event(db, order, user, "order.billed", ip=ip,

@@ -409,7 +409,8 @@ def permissions(user: User, o: SalesOrder) -> dict[str, bool]:
         "set_stage": (has_role(user, "management") and o.stage != "cancelled"
                       and o.order_type != "digital"),  # v2.51: completed can go back; v2.54: printing only
         # v2.54: the Boss, Satish and Lalan bill at any payment stage; Repeat Order; client ledger
-        "bill_any_time": False,  # v2.58: the bill waits for the verified final payment for everyone
+        # v2.58: salespeople wait for the verified final payment; v2.69: the Boss, Satish and Lalan bill any time
+        "bill_any_time": is_admin(user) or mgmt,
         "repeat": (has_role(user, "salesperson") or mgmt or is_admin(user))
                   and (o.order_type != "digital" or mgmt or is_admin(user)),
         "ledger": is_admin(user) or mgmt or has_role(user, "accounts"),
