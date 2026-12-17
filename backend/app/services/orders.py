@@ -282,6 +282,29 @@ REQUIRED_ON_SUBMIT = {
 CALL_WINDOW = timedelta(minutes=30)
 
 
+def call_deadline(start: datetime, window: timedelta = CALL_WINDOW) -> datetime:
+    """v2.72 (Boss, 17 Dec 2026): the call timer runs only in office hours (10 AM - 7 PM India time).
+    An order given at 6:50 PM is due at 10:20 AM next day; one given at 8 AM is due at 10:30 AM."""
+    from zoneinfo import ZoneInfo
+
+    ist = ZoneInfo("Asia/Kolkata")
+    t = start.astimezone(ist)
+    left = window
+    for _ in range(30):
+        open_ = t.replace(hour=10, minute=0, second=0, microsecond=0)
+        close = t.replace(hour=19, minute=0, second=0, microsecond=0)
+        if t < open_:
+            t = open_
+        if t >= close:
+            t = (t + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+            continue
+        if t + left <= close:
+            return (t + left).astimezone(start.tzinfo or ist)
+        left -= close - t
+        t = (t + timedelta(days=1)).replace(hour=10, minute=0, second=0, microsecond=0)
+    return start + window
+
+
 def utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -1130,7 +1153,7 @@ def assign_designer(db: Session, actor, o: SalesOrder, designer: User, *, auto: 
     o.stage, o.stage_status = "design", "designer_assigned"
     # Old orders: no 30-minute call timer (no reminder, no missed-call alert).
     o.designer_id, o.designer_assigned_at = designer.id, assigned_at or now
-    o.call_due_at = None if o.is_old else now + CALL_WINDOW
+    o.call_due_at = None if o.is_old else call_deadline(now)  # v2.72: office-hours timer
     if assigned_at is not None:
         _backdated_timer(o, assigned_at)  # v2.34.4
     _event(

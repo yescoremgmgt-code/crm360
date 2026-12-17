@@ -307,7 +307,7 @@ def watch_calls(db: Session) -> dict:
                 db, ([o.designer_id] if o.designer_id else []) + people, type="order.call_missed",
                 title=f"Call deadline missed — {o.order_code}",
                 body=f"{o.designer.full_name if o.designer else 'The designer'} has not logged a call to {o.customer_name} "
-                     f"({o.customer_phone}) within 30 minutes.",
+                     f"({o.customer_phone}) within 30 office minutes.",
                 order=o, actor=_SYSTEM,
             )
         elif o.call_reminder_sent_at is None:
@@ -661,7 +661,7 @@ def change_designer(db: Session, user: User, o: SalesOrder, designer_id: int, re
     o.designer_id, o.designer_assigned_at = new.id, when or now
     if o.first_call_at is None and not o.is_old:
         # Nobody has called yet: the new designer gets a fresh 30 minutes.
-        o.call_due_at, o.call_reminder_sent_at, o.call_missed_at = now + base.CALL_WINDOW, None, None
+        o.call_due_at, o.call_reminder_sent_at, o.call_missed_at = base.call_deadline(now), None, None
         if when is not None:
             base._backdated_timer(o, when)
     base._event(db, o, user, "order.designer_changed", remarks=reason, ip=ip,

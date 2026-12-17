@@ -14,6 +14,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { ClaudeCard } from "@/components/ClaudeCard";
 import { OrderTargetsCard } from "@/components/OrderTargetsCard";
 import { OrderWarningsCard } from "@/components/OrderWarningsCard";
+import { DesktopAlertsCard } from "@/components/DesktopAlertsCard";
 import { PushCard } from "@/components/PushCard";
 import { SessionsCard } from "@/components/SessionsCard";
 import { Alert, Avatar, Badge, Button, Card, Field, Modal, PageHeader, TextAreaField } from "@/components/ui";
@@ -51,6 +52,7 @@ export default function SettingsPage() {
             </Card>
           )}
           <PushCard />
+          <DesktopAlertsCard />
           <AppearanceCard />
           <SessionsCard />
         </div>

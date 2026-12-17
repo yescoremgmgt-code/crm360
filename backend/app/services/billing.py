@@ -318,6 +318,78 @@ def _next_number(db: Session, business: str, fy: str) -> int:
     ), {"b": business, "f": fy}).scalar_one()
 
 
+def apply_total_discount(items: list[dict], intra: bool, disc: dict | None) -> list[dict]:
+    """v2.72 (Boss, 17 Dec 2026): a discount on the WHOLE bill instead of per line.
+
+    disc = {"mode": "amount" | "percent" | "final", "value": ...}
+      amount  — ₹ off the bill (before GST)          percent — % off the bill (before GST)
+      final   — the exact amount the customer pays (whole rupees, GST included); the discount is worked out.
+    The discount is spread over the lines in proportion to their value (on top of any small line discount the
+    order draft put there), so each line's taxable value and GST stay correct."""
+    if not disc or not disc.get("mode") or disc.get("value") in (None, ""):
+        return items
+    mode = disc["mode"]
+    try:
+        value = money(disc["value"])
+    except Exception as e:  # noqa: BLE001
+        raise ServiceError("The discount must be a number.", field="discount") from e
+    if value <= 0:
+        return items
+    lines, _ = compute(items, intra)  # also validates the lines
+    bases = [ln["taxable"] for ln in lines]
+    base_total = sum(bases, Decimal("0"))
+    if base_total <= 0:
+        raise ServiceError("There's nothing to discount.", field="discount")
+    out = [dict(it) for it in items]
+
+    def spread(total_off: Decimal) -> None:
+        big = max(range(len(bases)), key=lambda k: bases[k])
+        given = Decimal("0")
+        for k, it in enumerate(out):
+            extra = money(bases[k] * total_off / base_total) if k != big else Decimal("0")
+            given += extra
+            it["discount"] = money(items[k].get("discount") or 0) + extra
+        out[big]["discount"] = money(items[big].get("discount") or 0) + (total_off - given)
+
+    if mode == "amount":
+        if value >= base_total:
+            raise ServiceError(f"The discount must be less than ₹{base_total} (the bill before GST).", field="discount")
+        spread(money(value))
+        return out
+    if mode == "percent":
+        if value >= 100:
+            raise ServiceError("The discount must be less than 100%.", field="discount")
+        spread(money(base_total * value / 100))
+        return out
+    if mode != "final":
+        raise ServiceError("Choose how to give the discount.", field="discount")
+
+    target = value
+    if target != target.quantize(Decimal("1")):
+        raise ServiceError("Enter the final amount in whole rupees (e.g. 1050).", field="discount")
+    _, full = compute(items, intra)
+    if target > full["grand_total"]:
+        raise ServiceError(f"The final amount is more than the bill without discount (₹{full['grand_total']}).",
+                           field="discount")
+    if target == full["grand_total"]:
+        return out
+    weights = [ln["taxable"] * (1 + ln["gst_rate"] / 100) for ln in lines]
+    w_total = sum(weights, Decimal("0"))
+    off = money(base_total * (1 - target / w_total))  # first estimate (exact when all lines have the same GST)
+    big = max(range(len(bases)), key=lambda k: bases[k])
+    g_big = 1 + lines[big]["gst_rate"] / 100
+    for _ in range(8):
+        if off < 0 or off >= base_total:
+            raise ServiceError("That final amount can't be reached with these lines.", field="discount")
+        spread(off)
+        _, tot = compute(out, intra)
+        diff = tot["grand_total"] - target
+        if diff == 0:
+            return out
+        off = money(off + diff / g_big)
+    raise ServiceError("Couldn't reach that exact final amount — try a rupee more or less.", field="discount")
+
+
 def compute(items: list[dict], intra: bool) -> tuple[list[dict], dict]:
     """GST maths for the lines and totals (also used for the live preview)."""
     lines, tax_total, cg_t, sg_t, ig_t = [], Decimal("0"), Decimal("0"), Decimal("0"), Decimal("0")
@@ -402,6 +474,7 @@ def create(db: Session, user: User, data: dict, *, ip: str | None) -> Invoice:
     items = data.get("items") or []
     if not items or len(items) > 30:
         raise ServiceError("Add 1 to 30 lines.", field="items")
+    items = apply_total_discount(items, intra, data.get("total_discount"))  # v2.72
     lines, tot = compute(items, intra)
     inv_date = data.get("invoice_date") or today()
     if isinstance(inv_date, str):
@@ -534,6 +607,7 @@ def edit(db: Session, user: User, inv_id: int, data: dict, reason: str, *, ip: s
     items = data.get("items") or []
     if not items or len(items) > 30:
         raise ServiceError("Add 1 to 30 lines.", field="items")
+    items = apply_total_discount(items, intra, data.get("total_discount"))  # v2.72
     lines, tot = compute(items, intra)
     inv_date = data.get("invoice_date") or inv.invoice_date
     if isinstance(inv_date, str):

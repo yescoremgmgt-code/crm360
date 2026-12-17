@@ -43,6 +43,7 @@ from app.models.billing import BillEditRequest, BillingProfile, Invoice, Invoice
 from app.models.leads import LeadReport, LeadReportFund, LeadReportRow
 from app.models.user import Department, PushSubscription, TaskAssignTarget, User, UserSession
 from app.models.recurring import TaskSeries, UserResponsibility  # v2.68
+from app.models.desktop import DesktopDevice  # v2.72
 
 __all__ = [
     "Base",
@@ -130,5 +131,6 @@ __all__ = [
     "MkMetric",
     "MkPlan",
     "TaskSeries",
+    "DesktopDevice",
     "UserResponsibility",
 ]

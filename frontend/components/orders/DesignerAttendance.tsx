@@ -7,10 +7,17 @@ import { Alert, Badge, Button, Card, cx } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 
 /** v2.29: designers mark themselves present; orders go automatically and fairly to present designers. */
+const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+
 interface Board {
   day: string; me_designer: boolean; me_present: boolean; can_manage: boolean; waiting_for_designer: number;
   assigned_now?: number;
-  designers: { id: number; name: string; present: boolean; jobs_today: number; marked_at: string | null; first_marked_at?: string | null }[];
+  designers: { id: number; name: string; present: boolean; jobs_today: number; marked_at: string | null; first_marked_at?: string | null;
+    open_orders?: number; free_at?: string | null }[];
+  // v2.72: the Order Pool
+  pool?: { id: number; order_code: string; customer_name: string; submitted_at: string | null }[];
+  next_assignment_at?: string | null;
+  gap_minutes?: number;
 }
 
 export function DesignerAttendance({ mode, onChange }: { mode: "self" | "board"; onChange?: () => void }) {
@@ -22,7 +29,11 @@ export function DesignerAttendance({ mode, onChange }: { mode: "self" | "board";
   const load = useCallback(() => {
     api<Board>("/designers/attendance").then(setData).catch((e) => setError(errorMessage(e)));
   }, []);
-  useEffect(load, [load]);
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 60_000); // v2.72: the Order Pool changes every minute
+    return () => clearInterval(t);
+  }, [load]);
 
   async function mark(present: boolean, userId?: number) {
     setBusy(userId ?? "me");
@@ -66,7 +77,10 @@ export function DesignerAttendance({ mode, onChange }: { mode: "self" | "board";
         <Users className="h-5 w-5 text-navy-700" aria-hidden />
         <h2 className="font-semibold text-slate-900">Designers present today</h2>
         <Badge tone={present.length ? "green" : "red"}>{present.length} of {data.designers.length}</Badge>
-        {data.waiting_for_designer > 0 && <Badge tone="amber">{data.waiting_for_designer} order{data.waiting_for_designer === 1 ? "" : "s"} waiting for a designer</Badge>}
+        {data.waiting_for_designer > 0 && <Badge tone="amber">Order Pool: {data.waiting_for_designer} order{data.waiting_for_designer === 1 ? "" : "s"} waiting</Badge>}
+        {data.next_assignment_at && (
+          <span className="text-xs text-slate-500">next one goes out at {hm(data.next_assignment_at)}</span>
+        )}
         {data.me_designer && !data.me_present && (
           <Button className="ml-auto" loading={busy === "me"} onClick={() => void mark(true)}>I&apos;m present today</Button>
         )}
@@ -83,7 +97,8 @@ export function DesignerAttendance({ mode, onChange }: { mode: "self" | "board";
             {d.present && (d.first_marked_at || d.marked_at) && (
               <span className="text-xs">· {new Date((d.first_marked_at || d.marked_at) as string).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</span>
             )}
-            <span className="text-xs">{d.jobs_today} today</span>
+            <span className="text-xs">{d.open_orders ?? 0} open · {d.jobs_today} today</span>
+            {d.present && d.free_at && <span className="text-xs text-amber-700">· next order after {hm(d.free_at)}</span>}
             {data.can_manage && (
               <button type="button" disabled={busy === d.id} onClick={() => void mark(!d.present, d.id)}
                 className="ml-1 rounded-full bg-white/70 px-2 text-[11px] font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-white disabled:opacity-50">
@@ -93,9 +108,21 @@ export function DesignerAttendance({ mode, onChange }: { mode: "self" | "board";
           </li>
         ))}
       </ul>
+      {!!data.pool?.length && (
+        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50/60 p-2.5">
+          <div className="mb-1 text-xs font-semibold text-amber-900">Order Pool (given out oldest first)</div>
+          <ol className="flex flex-wrap gap-1.5 text-xs">
+            {data.pool.map((o, i) => (
+              <li key={o.id} className="rounded-md bg-white px-2 py-0.5 ring-1 ring-amber-200">
+                {i + 1}. <b>{o.order_code}</b> · {o.customer_name}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
       <p className="mt-3 text-xs text-slate-500">
-        When the salesperson submits an order with its advance proof, it goes automatically to the present designer with the fewest orders today (ties picked at random).
-        Attendance starts fresh every morning.
+        Orders wait in the Order Pool and go out one at a time: each goes to the present designer with the fewest open orders,
+        and a designer gets at most one new order every {data.gap_minutes ?? 15} minutes. Attendance starts fresh every morning.
       </p>
     </Card>
   );

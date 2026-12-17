@@ -8,11 +8,19 @@
 - No payment check yet  → the order waits as "Waiting for payment check".
 - No designer present   → it waits as "Waiting for a designer" and goes to the first designer who marks present.
 - Reassigning (change designer) stays with the Boss and management, as before.
+
+v2.72 (Boss, 17 Dec 2026) — Order Pool with a 15-minute gap:
+- New orders wait in the ORDER POOL ("Waiting for a designer") and are given out one at a time.
+- A designer who was just given an order gets no new one for 15 minutes (GAP), so 5 orders with 1 designer
+  present = 1 now, the next after 15 minutes, and so on; with 3 present = 3 at once, the other 2 after 15 minutes.
+- Each order goes to the present designer (free of the gap) with the FEWEST OPEN design orders right now
+  (assigned, still in Call/Designing, not inactive); a tie goes to the one who has waited longest for an order.
+- The pool is checked every minute, and at once when a designer marks present.
 """
 from __future__ import annotations
 
 import random
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import func, select
@@ -24,6 +32,8 @@ from app.services.errors import ForbiddenError, NotFoundError, ServiceError
 
 IST = ZoneInfo("Asia/Kolkata")
 WAITING = ("awaiting_payment", "awaiting_designer")
+GAP = timedelta(minutes=15)  # v2.72: at most one new order per designer every 15 minutes
+OPEN_STAGES = ("design", "designing")
 
 
 def today() -> date:
@@ -62,16 +72,53 @@ def last_given(db: Session, d: date | None = None) -> dict[int, datetime]:
     return {uid: t for uid, t in rows}
 
 
-def pick(db: Session) -> tuple[User | None, int]:
-    """The present designer with the fewest orders today (random among ties). Returns (designer, their count)."""
+def open_orders(db: Session) -> dict[int, int]:
+    """v2.72: each designer's open design orders right now (assigned, in Call or Designing, not inactive)."""
+    rows = db.execute(select(SalesOrder.designer_id, func.count(SalesOrder.id))
+                      .where(SalesOrder.designer_id.is_not(None), SalesOrder.stage.in_(OPEN_STAGES),
+                             SalesOrder.inactive_at.is_(None))
+                      .group_by(SalesOrder.designer_id)).all()
+    return {uid: n for uid, n in rows}
+
+
+def last_assigned(db: Session) -> dict[int, datetime]:
+    """When each designer was last given an order (any day)."""
+    rows = db.execute(select(SalesOrder.designer_id, func.max(SalesOrder.designer_assigned_at))
+                      .where(SalesOrder.designer_id.is_not(None), SalesOrder.designer_assigned_at.is_not(None))
+                      .group_by(SalesOrder.designer_id)).all()
+    return {uid: at for uid, at in rows}
+
+
+def pick(db: Session) -> tuple[User | None, int, bool]:
+    """v2.72: the present designer, free of the 15-minute gap, with the fewest open orders.
+    Returns (designer, their open orders, anyone_present)."""
     here = present_ids(db)
     pool = [u for u in designers(db) if u.id in here]
     if not pool:
-        return None, 0
-    counts = jobs_today(db)
-    low = min(counts.get(u.id, 0) for u in pool)
-    tied = [u for u in pool if counts.get(u.id, 0) == low]
-    return random.choice(tied), low
+        return None, 0, False
+    now = datetime.now(timezone.utc)
+    last = last_assigned(db)
+    free = [u for u in pool if last.get(u.id) is None or now - last[u.id] >= GAP]
+    if not free:
+        return None, 0, True
+    load = open_orders(db)
+    low = min(load.get(u.id, 0) for u in free)
+    tied = [u for u in free if load.get(u.id, 0) == low]
+    oldest = datetime.min.replace(tzinfo=timezone.utc)
+    tied.sort(key=lambda u: last.get(u.id) or oldest)  # waited longest first
+    best = [u for u in tied if (last.get(u.id) or oldest) == (last.get(tied[0].id) or oldest)]
+    return random.choice(best), low, True
+
+
+def next_free_at(db: Session) -> datetime | None:
+    """v2.72: when the next present designer comes out of the 15-minute gap (None = someone is free now / nobody present)."""
+    here = present_ids(db)
+    last = last_assigned(db)
+    now = datetime.now(timezone.utc)
+    times = [last[u] + GAP for u in here if u in last and now - last[u] < GAP]
+    if not here or len(times) < len(here):
+        return None
+    return min(times)
 
 
 def _advance_ok(db: Session, o: SalesOrder) -> bool:
@@ -93,18 +140,19 @@ def route(db: Session, actor, o: SalesOrder) -> bool:
         if o.stage_status != "awaiting_payment":
             o.stage_status = "awaiting_payment"
         return False
-    designer, count = pick(db)
+    designer, count, anyone = pick(db)
     if designer is None:
         if o.stage_status != "awaiting_designer":
-            o.stage_status = "awaiting_designer"
-            base._notify(db, base.people_with_role(db, "management") + base.people_with_role(db, "designer_incharge"),
-                         type="order.payment_ready",
-                         title=f"{o.order_code} is waiting for a designer — no designer has marked present today",
-                         body=o.customer_name, order=o, actor=actor)
+            o.stage_status = "awaiting_designer"  # in the Order Pool
+            if not anyone:
+                base._notify(db, base.people_with_role(db, "management") + base.people_with_role(db, "designer_incharge"),
+                             type="order.payment_ready",
+                             title=f"{o.order_code} is waiting for a designer — no designer has marked present today",
+                             body=o.customer_name, order=o, actor=actor)
         return False
     base.assign_designer(db, actor, o, designer, auto=True, frm=before,
-                         why=f"Auto-assigned: {count} order{'s' if count != 1 else ''} given to {designer.full_name} today "
-                             "(fewest among designers present)")
+                         why=f"Auto-assigned from the Order Pool: {designer.full_name} had {count} open "
+                             f"order{'s' if count != 1 else ''} (fewest among designers present)")
     return True
 
 
@@ -150,15 +198,29 @@ def board(db: Session, user: User) -> dict:
     rows = db.scalars(select(DesignerAttendance).where(DesignerAttendance.day == today())).all()
     marked = {r.user_id: r for r in rows}
     people = designers(db)
-    waiting = db.scalar(select(func.count(SalesOrder.id)).where(SalesOrder.stage == "management",
-                                                                SalesOrder.stage_status == "awaiting_designer")) or 0
+    pool = db.scalars(select(SalesOrder).where(SalesOrder.stage == "management", SalesOrder.is_old.is_(False),
+                                               SalesOrder.designer_id.is_(None),
+                                               SalesOrder.stage_status == "awaiting_designer")
+                      .order_by(SalesOrder.submitted_at)).all()
+    waiting = len(pool)
+    load = open_orders(db)
+    last = last_assigned(db)
+    now = datetime.now(timezone.utc)
+    nxt = next_free_at(db)
     return {
+        # v2.72: the Order Pool
+        "pool": [{"id": o.id, "order_code": o.order_code, "customer_name": o.customer_name,
+                  "submitted_at": o.submitted_at.isoformat() if o.submitted_at else None} for o in pool[:50]],
+        "next_assignment_at": nxt.isoformat() if nxt and waiting else None,
+        "gap_minutes": int(GAP.total_seconds() // 60),
         "day": today().isoformat(),
         "me_designer": any(u.id == user.id for u in people),
         "me_present": user.id in here,
         "can_manage": can_manage(user),
         "waiting_for_designer": waiting,
         "designers": [{"id": u.id, "name": u.full_name, "present": u.id in here, "jobs_today": counts.get(u.id, 0),
+                       "open_orders": load.get(u.id, 0),
+                       "free_at": ((last[u.id] + GAP).isoformat() if u.id in last and now - last[u.id] < GAP else None),
                        "marked_at": marked[u.id].marked_at.isoformat() if u.id in marked else None,
                        "first_marked_at": (marked[u.id].first_marked_at.isoformat()
                                            if u.id in marked and marked[u.id].first_marked_at else None)}

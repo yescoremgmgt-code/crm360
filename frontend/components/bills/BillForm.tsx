@@ -6,9 +6,9 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { useAuth } from "@/components/AuthProvider";
-import { Alert, Badge, Button, Card, Field, PageHeader, SelectField, Spinner, TextAreaField } from "@/components/ui";
+import { Alert, Badge, Button, Card, cx, Field, PageHeader, SelectField, Spinner, TextAreaField } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
-import { billsService, rupees, type BillIn, type BillMeta, type BillPreview } from "@/services/bills";
+import { billsService, rupees, type TotalDiscount, type BillIn, type BillMeta, type BillPreview } from "@/services/bills";
 
 interface Line {
   description: string;
@@ -44,8 +44,9 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
   // v2.16: editing an existing bill
   const [editing, setEditing] = useState<{ no: string; why: string | null } | null>(null);
   const [reason, setReason] = useState("");
-  const [target, setTarget] = useState("");
-  const [targetMsg, setTargetMsg] = useState<string | null>(null);
+  // v2.72: discount on the whole bill (the per-line discount box is gone)
+  const [dMode, setDMode] = useState<TotalDiscount["mode"]>("amount");
+  const [dValue, setDValue] = useState("");
 
   useEffect(() => {
     (async () => {
@@ -66,8 +67,11 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           });
           setLines(b.items.map((i) => ({
             description: i.description, hsn: i.hsn ?? "", quantity: String(Number(i.quantity)), unit: i.unit,
-            rate: String(Number(i.rate)), discount: Number(i.discount) ? String(Number(i.discount)) : "", gst_rate: String(Number(i.gst_rate)),
+            rate: String(Number(i.rate)), discount: "", gst_rate: String(Number(i.gst_rate)),
           })));
+          // v2.72: the bill's discounts are shown as one discount on the total
+          const off = b.items.reduce((sum, i) => sum + Number(i.discount || 0), 0);
+          if (off > 0) { setDMode("amount"); setDValue(String(Math.round(off * 100) / 100)); }
           setNotes(b.notes ?? "");
         } else if (orderId) {
           const d = await billsService.draft(orderId);
@@ -108,6 +112,11 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
     [lines],
   );
 
+  const totalDiscount: TotalDiscount | null = useMemo(
+    () => (Number(dValue) > 0 ? { mode: dMode, value: dValue } : null),
+    [dMode, dValue],
+  );
+
   // Live totals from the server (same maths as the saved bill).
   useEffect(() => {
     if (!ready) return;
@@ -117,31 +126,15 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
       return;
     }
     const t = setTimeout(() => {
-      billsService.preview({ business, customer_gstin: c.gstin || null, customer_state: c.state || null, items })
+      billsService.preview({ business, customer_gstin: c.gstin || null, customer_state: c.state || null, items, total_discount: totalDiscount })
         .then((p) => { setPreview(p); setPreviewErr(null); })
         .catch((e) => { setPreview(null); setPreviewErr(errorMessage(e)); });
     }, 400);
     return () => clearTimeout(t);
-  }, [business, c.gstin, c.state, items, lines, ready]);
+  }, [business, c.gstin, c.state, items, lines, ready, totalDiscount]);
 
   function set(i: number, k: keyof Line, v: string) {
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
-  }
-
-  /** v2.16: "Set bill total" — scale every line's rate (and discount) so the bill comes to the amount typed. */
-  function applyTarget() {
-    setTargetMsg(null);
-    const want = Number(target);
-    if (!(want > 0)) return setTargetMsg("Type the bill total you want, including GST.");
-    const nowTotal = lines.reduce((sum, l) => {
-      const taxable = Number(l.quantity || 0) * Number(l.rate || 0) - Number(l.discount || 0);
-      return sum + taxable * (1 + Number(l.gst_rate || 0) / 100);
-    }, 0);
-    if (!(nowTotal > 0)) return setTargetMsg("Fill each line's quantity and rate first.");
-    const f = want / nowTotal;
-    const r2 = (n: number) => String(Math.round(n * 100) / 100);
-    setLines((ls) => ls.map((l) => ({ ...l, rate: r2(Number(l.rate || 0) * f), discount: l.discount ? r2(Number(l.discount) * f) : "" })));
-    setTargetMsg("Rates adjusted. The grand total is rounded to the rupee.");
   }
 
   async function submit() {
@@ -153,6 +146,7 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           invoice_date: date || null, customer_name: c.name.trim(), customer_company: c.company || null,
           customer_address: c.address || null, customer_gstin: c.gstin || null, customer_phone: c.phone || null,
           customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items, reason: reason.trim(),
+          total_discount: totalDiscount,
         });
         router.push(`${base}/bills/${editId}`);
         return;
@@ -161,6 +155,7 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
         business, order_id: orderId, invoice_date: date || null, customer_name: c.name.trim(),
         customer_company: c.company || null, customer_address: c.address || null, customer_gstin: c.gstin || null,
         customer_phone: c.phone || null, customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items,
+        total_discount: totalDiscount,
       });
       router.push(`${base}/bills/${r.id}`);
     } catch (e) {
@@ -268,12 +263,11 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
                     )}
                   </div>
                   <TextAreaField label="Description *" name={`d${i}`} value={l.description} onChange={(e) => set(i, "description", e.target.value)} rows={2} maxLength={1000} />
-                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-6">
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
                     <Field label="HSN/SAC" name={`h${i}`} value={l.hsn} onChange={(e) => set(i, "hsn", e.target.value)} maxLength={10} />
                     <Field label="Qty *" name={`q${i}`} type="number" min={0} step="any" value={l.quantity} onChange={(e) => set(i, "quantity", e.target.value)} />
                     <Field label="Unit" name={`u${i}`} value={l.unit} onChange={(e) => set(i, "unit", e.target.value)} maxLength={20} />
                     <Field label="Rate (₹) *" name={`r${i}`} type="number" min={0} step="0.01" value={l.rate} onChange={(e) => set(i, "rate", e.target.value)} />
-                    <Field label="Discount (₹)" name={`x${i}`} type="number" min={0} step="0.01" value={l.discount} onChange={(e) => set(i, "discount", e.target.value)} />
                     <SelectField label="GST" name={`g${i}`} value={l.gst_rate} onChange={(v) => set(i, "gst_rate", v)} options={gstOpts} />
                   </div>
                 </li>
@@ -300,6 +294,12 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
               <p className="text-sm text-slate-500">Fill each line&apos;s description, quantity and rate to see the total.</p>
             ) : (
               <dl className="space-y-1.5 text-sm">
+                {Number(preview.discount_total ?? 0) > 0 && (
+                  <>
+                    <Row k="Amount before discount" v={rupees(Number(preview.taxable_total) + Number(preview.discount_total))} />
+                    <Row k="Less discount" v={`− ${rupees(preview.discount_total ?? 0)}`} />
+                  </>
+                )}
                 <Row k="Taxable value" v={rupees(preview.taxable_total)} />
                 {preview.supply_type === "intra" ? (
                   <>
@@ -322,13 +322,27 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
               </dl>
             )}
             <div className="mt-4 border-t border-slate-200 pt-3">
-              <label className="mb-1 block text-sm font-medium text-slate-700">Set bill total (incl. GST)</label>
-              <div className="flex gap-2">
-                <input type="number" min={0} step="0.01" value={target} onChange={(e) => setTarget(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="e.g. 10000" />
-                <Button variant="secondary" onClick={applyTarget}>Apply</Button>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Discount on the total</label>
+              <div className="mb-2 flex flex-wrap gap-1">
+                {([["amount", "₹ off"], ["percent", "% off"], ["final", "Final amount"]] as const).map(([m, label]) => (
+                  <button key={m} type="button" onClick={() => setDMode(m)}
+                    className={cx("rounded-full border px-3 py-1 text-xs font-medium", dMode === m ? "border-navy-600 bg-navy-600 text-white" : "border-slate-300 text-slate-700 hover:bg-slate-50")}>
+                    {label}
+                  </button>
+                ))}
               </div>
-              <p className="mt-1 text-xs text-slate-500">{targetMsg ?? "Adjusts every line's rate so the bill comes to this amount."}</p>
+              <div className="flex gap-2">
+                <input type="number" min={0} step={dMode === "final" ? "1" : "0.01"} value={dValue} onChange={(e) => setDValue(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  placeholder={dMode === "final" ? "e.g. 1050" : dMode === "percent" ? "e.g. 10" : "e.g. 500"} />
+                {dValue && <Button variant="secondary" onClick={() => setDValue("")}>Clear</Button>}
+              </div>
+              <p className="mt-1 text-xs text-slate-500">
+                {dMode === "final"
+                  ? "Type what the customer pays (incl. GST, whole rupees). The discount, taxable value and GST are worked out so the bill comes to exactly this."
+                  : dMode === "percent" ? "Percent off the bill before GST, spread over all lines; GST is worked out after."
+                    : "Rupees off the bill before GST, spread over all lines; GST is worked out after."}
+              </p>
             </div>
             {editId && (
               <div className="mt-3">

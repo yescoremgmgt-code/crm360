@@ -25,6 +25,11 @@ class ItemIn(BaseModel):
     gst_rate: int
 
 
+class TotalDiscountIn(BaseModel):  # v2.72: discount on the whole bill
+    mode: str = Field(pattern=r"^(amount|percent|final)$")
+    value: Decimal = Field(ge=0, le=100_000_000)
+
+
 class BillIn(BaseModel):
     business: str = Field(pattern=BUSINESS_RE)
     order_id: int | None = None
@@ -38,6 +43,7 @@ class BillIn(BaseModel):
     ship_to: str | None = Field(default=None, max_length=1000)
     notes: str | None = Field(default=None, max_length=2000)
     items: list[ItemIn] = Field(min_length=1, max_length=30)
+    total_discount: TotalDiscountIn | None = None  # v2.72
 
 
 class PreviewIn(BaseModel):
@@ -45,6 +51,7 @@ class PreviewIn(BaseModel):
     customer_gstin: str | None = Field(default=None, max_length=15)
     customer_state: str | None = Field(default=None, max_length=60)
     items: list[ItemIn] = Field(min_length=1, max_length=30)
+    total_discount: TotalDiscountIn | None = None  # v2.72
 
 
 class CancelIn(BaseModel):
@@ -303,9 +310,12 @@ def preview(payload: PreviewIn, user: CurrentUser, db: DbDep) -> dict:
     gstin = (payload.customer_gstin or "").strip().upper()
     code = gstin[:2] if len(gstin) == 15 else svc.state_code_for(payload.customer_state)
     intra = bool(p and code and code == p.state_code)
-    lines, tot = svc.compute([i.model_dump() for i in payload.items], intra)
+    items = svc.apply_total_discount([i.model_dump() for i in payload.items], intra,
+                                     payload.total_discount.model_dump() if payload.total_discount else None)
+    lines, tot = svc.compute(items, intra)
     return {"supply_type": "intra" if intra else "inter", "state_known": bool(code and code in svc.STATES),
-            "lines": [{"taxable": ln["taxable"], "total": ln["total"]} for ln in lines], **tot,
+            "lines": [{"taxable": ln["taxable"], "total": ln["total"], "discount": ln["discount"]} for ln in lines], **tot,
+            "discount_total": sum((ln["discount"] for ln in lines), svc.Decimal("0")),
             "amount_in_words": svc.amount_in_words(tot["grand_total"])}
 
 
@@ -365,6 +375,7 @@ class BillEditIn(BaseModel):
     ship_to: str | None = Field(default=None, max_length=1000)
     notes: str | None = Field(default=None, max_length=2000)
     items: list[ItemIn] = Field(min_length=1, max_length=30)
+    total_discount: TotalDiscountIn | None = None  # v2.72
     reason: str = Field(min_length=3, max_length=1000)
 
 

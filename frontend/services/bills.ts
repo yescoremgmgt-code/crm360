@@ -92,12 +92,17 @@ export interface BillIn {
   ship_to?: string | null;
   notes?: string | null;
   items: (Omit<BillItemIn, "rate"> & { rate: Num })[];
+  total_discount?: TotalDiscount | null; // v2.72
 }
+
+/** v2.72: discount on the whole bill — ₹ off, % off, or the exact final amount (incl. GST). */
+export type TotalDiscount = { mode: "amount" | "percent" | "final"; value: Num };
 
 export interface BillPreview {
   supply_type: "intra" | "inter";
   state_known: boolean;
-  lines: { taxable: Num; total: Num }[];
+  lines: { taxable: Num; total: Num; discount?: Num }[];
+  discount_total?: Num;
   taxable_total: Num;
   cgst_total: Num;
   sgst_total: Num;
@@ -229,7 +234,7 @@ export const billsService = {
     api<{ businesses: BusinessRow[]; states: StateOpt[]; gst_rates: number[] }>(`/bills/settings/${business}`, { method: "PUT", body }),
   unbilled: () => api<UnbilledOrder[]>("/bills/unbilled"),
   draft: (orderId: number) => api<BillDraft>(`/bills/draft/${orderId}`),
-  preview: (body: { business: string; customer_gstin?: string | null; customer_state?: string | null; items: BillIn["items"] }) =>
+  preview: (body: { business: string; customer_gstin?: string | null; customer_state?: string | null; items: BillIn["items"]; total_discount?: TotalDiscount | null }) =>
     api<BillPreview>("/bills/preview", { method: "POST", body }),
   list: (q: BillQuery = {}) => api<{ items: BillRow[]; total: number; page: number; page_size: number }>(`/bills${qs({ ...q })}`),
   create: (body: BillIn) => api<{ id: number; invoice_no: string }>("/bills", { method: "POST", body }),

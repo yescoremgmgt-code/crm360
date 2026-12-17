@@ -10,7 +10,8 @@ import { api, errorMessage } from "@/lib/api";
 export interface DraftItem {
   product: string | null; quantity: number | string | null; unit: string | null; finished_size: string | null;
   paper_type: string | null; gsm: string | null; printing_colours: string | null; printing_sides: string | null;
-  lamination: string | null; file_options: string[] | null; rate: string | null; amount: string | null; product_details: string | null;
+  lamination: string | null; lamination_sides?: string | null; // v2.72
+  file_options: string[] | null; rate: string | null; amount: string | null; product_details: string | null;
 }
 export interface Draft {
   old_order_no: string | null; old_order_date: string | null;
@@ -27,8 +28,11 @@ export interface CheckOut {
 
 const EMPTY_ITEM: DraftItem = {
   product: "", quantity: "", unit: "pcs", finished_size: "", paper_type: "", gsm: "", printing_colours: "", printing_sides: "",
-  lamination: "", file_options: [], rate: "", amount: "", product_details: null,
+  lamination: "", lamination_sides: "", file_options: [], rate: "", amount: "", product_details: null,
 };
+const LAM_SIDES = ["Single side", "Double side"];
+/** Same rule as the sales order form: any lamination other than none needs single / double side. */
+const hasLam = (v: string | null | undefined) => !!v && !["none", "no", "-", "without lamination"].includes(v.trim().toLowerCase());
 const SIDES = ["", "Single side", "Both sides"];
 const LAMINATION = ["", "None", "Gloss", "Matt", "Velvet", "Gloss + Spot UV", "Matt + Spot UV"];
 const FILE_OPTIONS: [string, string][] = [
@@ -207,6 +211,15 @@ export function ImportEditModal({ token, index, filename, draft, otherNos, sales
                         {(LAMINATION.includes(it.lamination ?? "") ? LAMINATION : [...LAMINATION, it.lamination ?? ""]).map((s) => <option key={s} value={s}>{s || "—"}</option>)}
                       </select>
                     </L>
+                    {hasLam(it.lamination) && (
+                      <L label="Lamination sides *">
+                        <select className={cx(inp, "bg-white", !it.lamination_sides && "border-amber-400")} value={it.lamination_sides ?? ""}
+                          onChange={(e) => setItem(i, "lamination_sides", e.target.value)}>
+                          <option value="">Choose…</option>
+                          {LAM_SIDES.map((s) => <option key={s} value={s}>{s}</option>)}
+                        </select>
+                      </L>
+                    )}
                     <L label="Rate (₹)"><input type="number" min={0} step="0.01" className={inp} value={it.rate ?? ""} onChange={(e) => setItem(i, "rate", e.target.value)} /></L>
                     <L label="Amount (₹)"><input type="number" min={0} step="0.01" className={inp} value={it.amount ?? ""} onChange={(e) => setItem(i, "amount", e.target.value)} /></L>
                   </div>

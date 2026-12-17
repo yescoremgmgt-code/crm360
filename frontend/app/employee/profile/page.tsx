@@ -5,6 +5,7 @@ import Link from "next/link";
 
 import { AppearanceCard } from "@/components/AppearanceCard";
 import { useAuth } from "@/components/AuthProvider";
+import { DesktopAlertsCard } from "@/components/DesktopAlertsCard";
 import { PushCard } from "@/components/PushCard";
 import { SessionsCard } from "@/components/SessionsCard";
 import { Avatar, Card, PageHeader } from "@/components/ui";
@@ -52,6 +53,7 @@ export default function ProfilePage() {
       </Card>
       <div className="mt-5 grid max-w-2xl gap-5">
         <PushCard />
+        <DesktopAlertsCard />
         <AppearanceCard />
         <SessionsCard />
       </div>

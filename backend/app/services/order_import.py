@@ -501,7 +501,7 @@ def _row(db: Session, i: int, name: str, data: bytes, people: list[User], seen: 
 EDIT_FIELDS = ("customer_name", "customer_company", "customer_phone", "billing_address", "shipping_address", "city",
                "state", "pincode", "gstin", "delivery_mode", "special_instructions", "amount_total", "advance")
 ITEM_FIELDS = ("product", "quantity", "unit", "finished_size", "paper_type", "gsm", "printing_colours",
-               "printing_sides", "lamination", "file_options", "rate", "amount", "product_details")
+               "printing_sides", "lamination", "lamination_sides", "file_options", "rate", "amount", "product_details")
 
 
 def draft(p: dict) -> dict:
