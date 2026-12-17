@@ -145,6 +145,7 @@ export function OrderForm({
   const [remarks, setRemarks] = useState("");
   // v2.45: a salesperson modifying with an approved request — the approved reason is used, a note is optional
   const spApproved = mode === "modify" && !!order?.can.modify_by_request;
+  const spFree = mode === "modify" && !!order?.can.modify_free; // v2.73
   const [salespersonId, setSalespersonId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -271,6 +272,11 @@ export function OrderForm({
         <Alert tone="amber">
           Modification allowed for: <b>{order?.sp_modify_reason}</b>. You can save once, today. Every change is recorded
           with the old and new value, and the Boss, Satish Sir and Lalan Sir are informed.
+        </Alert>
+      ) : spFree ? (
+        <Alert tone="amber">
+          This is your <b>one change without approval</b> on this order. Write why it is changing. Every change is
+          recorded, and the Boss, Satish Sir and Lalan Sir are informed. Any further change will need their approval.
         </Alert>
       ) : (
         <Alert tone="amber">

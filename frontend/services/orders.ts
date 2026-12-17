@@ -127,6 +127,7 @@ export interface OrderPermissions {
   request_modify?: boolean; // v2.45: the salesperson asks to modify
   decide_modify?: boolean; // v2.45: the Boss / Satish / Lalan approve or reject it
   modify_by_request?: boolean; // v2.45: this salesperson may modify now (approved, one save today)
+  modify_free?: boolean; // v2.73: the salesperson's first change — no approval needed
   set_pay_later?: boolean; // v2.37
   change_salesperson?: boolean; // v2.22
   plate: boolean;
@@ -160,6 +161,8 @@ export interface Order extends OrderListItem, DetailFields {
   taxable_total: string | null;
   gst_total: string | null;
   paid_verified: string | null;
+  paid_received?: string | null; // v2.73: all payments entered (not rejected)
+  paid_excess?: string | null;
   /** v2.16: the order's bill, for reference only */
   bill?: { id: number; invoice_no: string; invoice_date: string; grand_total: string } | null;
   approved_designs?: { item_id: number | null; label: string; version_id: number;

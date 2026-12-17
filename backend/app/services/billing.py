@@ -257,11 +257,12 @@ def bill_blocked(db: Session, o: SalesOrder, user: User | None = None) -> str | 
     # the bill stays clean and the balance stays in the client ledger.
     if user is not None and is_manager(user):
         return None
-    paid = order_payments.summary(db, o)["verified"]
+    # v2.73 (Boss, 17 Dec 2026): salespeople can bill once the full amount has been ENTERED as payments (with proof);
+    # it no longer has to be verified first. Rejected payments don't count.
+    paid = order_payments.summary(db, o)["received"]
     if paid < o.amount_total:
         left = o.amount_total - paid
-        return (f"The bill can be made once the final payment is verified. Balance ₹{left:,.2f} not yet verified "
-                "(only payments checked by the Boss, Accounts, Satish Sir, Lalan Sir or the bank statement count).")
+        return (f"The bill can be made once the final payment is entered in the CRM. Balance still due ₹{left:,.2f}.")
     return None
 
 
@@ -503,7 +504,7 @@ def create(db: Session, user: User, data: dict, *, ip: str | None) -> Invoice:
     if order is not None and order.amount_total is not None:
         from app.services import order_payments
 
-        left = order.amount_total - order_payments.summary(db, order)["verified"]
+        left = order.amount_total - order_payments.summary(db, order)["received"]
         if left > 0:
             unpaid = str(left)
     for pos, ln in enumerate(lines):

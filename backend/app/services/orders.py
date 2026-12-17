@@ -375,12 +375,23 @@ def can_view(user: User, o: SalesOrder) -> bool:
     return production_can_view(user, o) or fulfilment_can_view(user, o)
 
 
-def sp_modify_allowed(user: User, o: SalesOrder) -> bool:
+def sp_modify_approved(user: User, o: SalesOrder) -> bool:
     """v2.45: the salesperson has an approval to modify this order, good for one save on the approved day."""
     from app.services.tasks import today
 
     return (o.salesperson_id == user.id and o.sp_modify_state == "approved" and o.stage in MODIFY_STAGES
             and o.sp_modify_until is not None and o.sp_modify_until >= today())
+
+
+def sp_modify_free(user: User, o: SalesOrder) -> bool:
+    """v2.73 (Boss, 17 Dec 2026): the salesperson's FIRST modification of a submitted order needs no approval;
+    from the second one on, a modify request must be approved."""
+    return (o.salesperson_id == user.id and o.stage in MODIFY_STAGES and not o.sp_free_modify_used
+            and o.stage != "sales")
+
+
+def sp_modify_allowed(user: User, o: SalesOrder) -> bool:
+    return sp_modify_approved(user, o) or sp_modify_free(user, o)
 
 
 def permissions(user: User, o: SalesOrder) -> dict[str, bool]:
@@ -408,7 +419,8 @@ def permissions(user: User, o: SalesOrder) -> dict[str, bool]:
         "request_modify": (o.salesperson_id == user.id and not mgmt and o.stage in MODIFY_STAGES
                            and o.sp_modify_state != "pending" and not sp_modify_allowed(user, o)),
         "decide_modify": mgmt and o.sp_modify_state == "pending",
-        "modify_by_request": sp_modify_allowed(user, o) and not mgmt,
+        "modify_by_request": sp_modify_approved(user, o) and not mgmt,
+        "modify_free": sp_modify_free(user, o) and not sp_modify_approved(user, o) and not mgmt,  # v2.73
         "reject": mgmt and in_review,
         # v2.52: the Designer In-charge can give an order waiting for a designer to one
         "approve": (mgmt and in_review) or (is_design_incharge(user) and in_review
@@ -973,8 +985,9 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
 
     if perms["modify"]:
         by_sp = not has_role(user, "management")  # v2.45: the salesperson, with an approved request
+        free = by_sp and not sp_modify_approved(user, o)  # v2.73: their one change without approval
         remarks = (data.remarks or "").strip()
-        if by_sp:
+        if by_sp and not free:
             remarks = f"{o.sp_modify_reason or ''}" + (f" — {remarks}" if remarks else "")
         if len(remarks) < MODIFY_REASON_MIN:
             raise ServiceError("Write a proper reason for the modification (at least 10 characters).", field="remarks")
@@ -986,7 +999,7 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
         if o.stage == "management":
             o.stage_status = "modified"  # under review: shows as "Modified"; later stages keep their place
         _event(db, o, user, "order.modified", changes=changes, remarks=remarks, frm=before, ip=ip,
-               details={"by_salesperson": True} if by_sp else None)
+               details=({"by_salesperson": True, "without_approval": free} if by_sp else None))
         what = ", ".join(c["label"] for c in changes[:5]) + (" …" if len(changes) > 5 else "")
         to = [i for i in {o.salesperson_id, o.designer_id} if i and i != user.id]  # v2.27: the designer too
         # v2.49: once printing has started, the people working on the order now are told too
@@ -995,7 +1008,9 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
         for r in stage_people:
             to += [u.id for u in people_with_role(db, r) if u.id != user.id and u.id not in to]
         if by_sp:  # one save per approval; the approvers see what was changed
-            o.sp_modify_state, o.sp_modify_until = None, None
+            o.sp_free_modify_used = True  # v2.73: any later change needs approval
+            if not free:
+                o.sp_modify_state, o.sp_modify_until = None, None
             to = list({u.id for u in _approvers(db)} | set(to))
             to = [i for i in to if i != user.id]
         if to:

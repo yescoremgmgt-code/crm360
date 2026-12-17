@@ -97,13 +97,17 @@ def _out(db, user: User, o: SalesOrder) -> OrderOut:
     )}
     from app.services import order_payments as _op
 
-    extra["paid_verified"] = _op.summary(db, o)["verified"]
+    _sum = _op.summary(db, o)
+    extra["paid_verified"] = _sum["verified"]
+    extra["paid_received"] = _sum["received"]  # v2.73: all payments entered (not rejected)
+    extra["paid_excess"] = _sum["excess"]
     from app.models import Invoice
 
     inv = db.scalar(select(Invoice).where(Invoice.order_id == o.id, Invoice.status == "issued"))
     extra["bill"] = ({"id": inv.id, "invoice_no": inv.invoice_no, "invoice_date": inv.invoice_date,
                       "grand_total": inv.grand_total} if inv else None)
-    extra["balance"] = (o.amount_total - (o.advance or 0)) if o.amount_total is not None else None
+    # v2.73: the balance is what is still due after every payment entered (was: order amount minus the typed advance)
+    extra["balance"] = _sum["balance"]
     extra["approved_designs"] = design.approved_designs(o)  # v2.28
     from app.services import order_inactive as _ina
 

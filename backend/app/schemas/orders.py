@@ -226,6 +226,7 @@ class OrderPermissions(BaseModel):
     request_modify: bool = False  # v2.45
     decide_modify: bool = False  # v2.45
     modify_by_request: bool = False  # v2.45
+    modify_free: bool = False  # v2.73: the salesperson's one change without approval
     change_salesperson: bool = False  # v2.22
     plate_approve: bool = False  # v2.66
     plate: bool = False
@@ -338,6 +339,8 @@ class OrderOut(OrderListItem):
     advance: Decimal | None = None
     balance: Decimal | None = None
     paid_verified: Decimal | None = None  # v2.14: confirmed payments (for Make bill)
+    paid_received: Decimal | None = None  # v2.73: all payments entered (not rejected)
+    paid_excess: Decimal | None = None  # v2.73: paid more than the order amount
     inactive_info: dict | None = None  # v2.51
     order_type: str = "printing"  # v2.54
     repeat_of: dict | None = None  # v2.54: {"id", "order_code"} of the order this repeats: inactive in design + who can change it

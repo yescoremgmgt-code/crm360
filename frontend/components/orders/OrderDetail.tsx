@@ -135,7 +135,7 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
             )}
             {o.can.modify && (
               <Link href={`${base}/${o.id}/modify`} className={btnSecondary}>
-                <Pencil className="h-4 w-4" aria-hidden /> {o.can.modify_by_request ? "Edit order (allowed)" : "Modify"}
+                <Pencil className="h-4 w-4" aria-hidden /> {o.can.modify_by_request ? "Edit order (allowed)" : o.can.modify_free ? "Modify (1 free change)" : "Modify"}
               </Link>
             )}
             {o.can.request_modify && (
@@ -159,7 +159,7 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
                 title="The bill is a separate record; it can differ from the order amount.">
                 <ReceiptText className="h-4 w-4" aria-hidden /> Bill {o.bill.invoice_no} · ₹{Number(o.bill.grand_total).toLocaleString("en-IN")}
               </Link>
-            ) : o.can.make_bill && (o.amount_total != null && (o.can.bill_any_time || Number(o.paid_verified ?? 0) >= Number(o.amount_total)) ? (
+            ) : o.can.make_bill && (o.amount_total != null && (o.can.bill_any_time || Number(o.paid_received ?? 0) >= Number(o.amount_total)) ? (
               <Link href={`${base.replace(/\/orders$/, "")}/bills/new?order=${o.id}`} className={btnSecondary}>
                 <ReceiptText className="h-4 w-4" aria-hidden /> Make bill
               </Link>
@@ -167,10 +167,10 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
               <span
                 className={cx(btnSecondary, "cursor-not-allowed opacity-50")}
                 title={o.amount_total == null ? "The order has no amount yet."
-                  : `The bill can be made once the final payment is verified. Not yet verified: ₹${(Number(o.amount_total) - Number(o.paid_verified ?? 0)).toLocaleString("en-IN")}.`}
+                  : `The bill can be made once the final payment is entered. Still due: ₹${(Number(o.amount_total) - Number(o.paid_received ?? 0)).toLocaleString("en-IN")}.`}
                 aria-disabled
               >
-                <ReceiptText className="h-4 w-4" aria-hidden /> Make bill · after final payment is verified
+                <ReceiptText className="h-4 w-4" aria-hidden /> Make bill · after the final payment is entered
               </span>
             ))}
             {/* v2.54: Repeat Order (client details carried over) and the client's ledger */}
@@ -264,7 +264,7 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
       )}
       {dialog === "askmodify" && (
         <TextDialog title={`Ask to modify ${o.order_code}`} label="Why does the order need to be changed? * (at least 10 characters)" min={10}
-          hint="The Boss, Satish Sir and Lalan Sir are notified. You can edit once one of them allows it."
+          hint="You have already used your one change without approval on this order. The Boss, Satish Sir and Lalan Sir are notified; you can edit once one of them allows it."
           button="Send request" onClose={() => setDialog("")}
           onSave={(t) => act(() => ordersService.modifyRequest(o.id, t))} />
       )}
@@ -327,8 +327,13 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
           <dl className="space-y-1 text-sm">
             <Mini k="Order amount" v={o.amount_total != null ? <b className="text-slate-900">₹{Number(o.amount_total).toLocaleString("en-IN")}</b> : null} />
             <Mini k="GST" v={o.tax_mode ? `${o.tax_mode === "inclusive" ? "Inclusive" : "Exclusive"}${o.gst_total != null ? ` · ₹${Number(o.gst_total).toLocaleString("en-IN")}` : ""}` : null} />
-            <Mini k="Confirmed" v={o.paid_verified != null ? `₹${Number(o.paid_verified).toLocaleString("en-IN")}` : null} />
-            <Mini k="Balance" v={o.balance != null ? <span className={cx(Number(o.balance) > 0 && "font-semibold text-amber-700")}>₹{Number(o.balance).toLocaleString("en-IN")}</span> : null} />
+            {/* v2.73: the same numbers as the Payments tab */}
+            <Mini k="Received" v={o.paid_received != null ? <>₹{Number(o.paid_received).toLocaleString("en-IN")}
+              <span className="text-xs text-slate-500"> · verified ₹{Number(o.paid_verified ?? 0).toLocaleString("en-IN")}</span></> : null} />
+            <Mini k="Balance" v={o.balance != null ? (Number(o.balance) > 0
+              ? <span className="font-semibold text-amber-700">₹{Number(o.balance).toLocaleString("en-IN")} due</span>
+              : <span className="font-semibold text-emerald-700">Paid in full</span>) : null} />
+            {Number(o.paid_excess ?? 0) > 0 && <Mini k="Extra received" v={<span className="text-amber-700">₹{Number(o.paid_excess).toLocaleString("en-IN")}</span>} />}
             <Mini k="Salesperson" v={<>{o.salesperson.full_name}{o.can.change_salesperson && (
               <button type="button" onClick={() => setDialog("salesperson")} className="ml-1.5 text-xs text-navy-700 underline">change</button>)}</>} />
             <Mini k="Designer" v={o.designer ? <>{o.designer.full_name}<span className="text-xs text-slate-500"> · {formatDateTime(o.designer_assigned_at)}</span>

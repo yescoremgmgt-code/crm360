@@ -128,6 +128,8 @@ class SalesOrder(Base):
     sp_modify_decided_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     sp_modify_decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     sp_modify_until: Mapped[date | None] = mapped_column(Date)
+    # v2.73: the salesperson has used their one modification without approval
+    sp_free_modify_used: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"), default=False)
 
     # v2.54: 'printing' or 'digital' (Digital Marketing services); the order a repeat order came from
     order_type: Mapped[str] = mapped_column(String(10), nullable=False, default="printing", server_default="printing")
