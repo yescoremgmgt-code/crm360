@@ -154,6 +154,10 @@ def to_out(task: Task, on: date | None = None) -> TaskOut:
         milestones_total=total,
         milestones_completed=done,
         **_series_fields(task),
+        # v2.75: cancel request
+        cancel_requested_at=task.cancel_requested_at,
+        cancel_requested_by=(task.cancel_requested_by.full_name if task.cancel_requested_by else None),
+        cancel_reason=task.cancel_reason,
     )
 
 
@@ -522,6 +526,104 @@ def update_task(db: Session, admin: User, task: Task, changes: dict, *, ip: str 
     return task
 
 
+# ----------------------------------------------------------------------------- v2.75: team today
+
+
+def team_today(db: Session, user: User) -> list[dict]:
+    """Each person's work for today (due today + overdue), what is waiting for review, and what they finished today."""
+    if user.role != UserRole.ADMIN.value and not _is_manager(user):
+        raise ForbiddenError("Only the Boss, Lallan Sir and Satish Sir can see the team's day.")
+    on = today()
+    tz = ZoneInfo(get_settings().timezone)
+    day_start = datetime(on.year, on.month, on.day, tzinfo=tz)
+    rows = db.execute(
+        select(TaskAssignee.user_id, Task)
+        .join(Task, Task.id == TaskAssignee.task_id)
+        .where(TaskAssignee.removed_at.is_(None), Task.archived_at.is_(None),
+               or_(view_condition("today", on), Task.status == S.UNDER_REVIEW.value,
+                   and_(Task.status == S.COMPLETED.value, Task.completed_at >= day_start)))
+    ).all()
+    people: dict[int, dict] = {}
+    for u in db.scalars(select(User).where(User.is_active.is_(True), User.deleted_at.is_(None),
+                                          User.role != UserRole.ADMIN.value).order_by(User.full_name)):
+        people[u.id] = {"id": u.id, "name": u.full_name, "designation": getattr(u, "designation", None),
+                        "today": 0, "overdue": 0, "in_review": 0, "done_today": 0, "tasks": []}
+    prio = PRIORITY_ORDER
+    for uid, t in rows:
+        p = people.get(uid)
+        if p is None:
+            continue
+        if t.status in WORK_STATUSES and t.due_date is not None:
+            late = t.due_date < on
+            p["overdue" if late else "today"] += 1
+            p["tasks"].append({"id": t.id, "code": t.task_code, "title": t.title, "status": t.status,
+                               "priority": t.priority, "due_date": t.due_date.isoformat(), "overdue": late})
+        elif t.status == S.UNDER_REVIEW.value:
+            p["in_review"] += 1
+        else:
+            p["done_today"] += 1
+    for p in people.values():
+        p["tasks"].sort(key=lambda x: (not x["overdue"], x["due_date"], -prio.get(x["priority"], 0)))
+    return sorted(people.values(), key=lambda p: (-(p["overdue"]), -(p["today"]), p["name"]))
+
+
+# ----------------------------------------------------------------------------- v2.75: cancel requests
+
+
+def _is_manager(user: User) -> bool:
+    from app.services.orders import has_role
+
+    return has_role(user, "management")
+
+
+def can_request_cancel(task: Task, user: User) -> bool:
+    """Employees ask the Boss to cancel a task given to them (or one they made for themselves)."""
+    return (user.role != UserRole.ADMIN.value and task.archived_at is None
+            and task.status not in (S.COMPLETED.value, S.CANCELLED.value, S.UNDER_REVIEW.value)
+            and task.cancel_requested_at is None
+            and (is_assigned(task, user) or task.created_by_id == user.id)
+            and not (task.assigner_id == user.id and _is_manager(user)))
+
+
+def request_cancel(db: Session, user: User, task: Task, reason: str, *, ip: str | None) -> Task:
+    if not can_request_cancel(task, user):
+        raise ForbiddenError("You can't ask to cancel this task.")
+    reason = (reason or "").strip()
+    if len(reason) < 5:
+        raise ServiceError("Write why the task should be cancelled.", field="reason")
+    task.cancel_requested_at, task.cancel_requested_by_id, task.cancel_reason = utcnow(), user.id, reason[:1000]
+    task.updated_at, task.updated_by_id = utcnow(), user.id
+    log_activity(db, actor_id=user.id, action="task.cancel_requested", entity_type="task", entity_id=task.id,
+                 details={"task": task.task_code, "reason": reason[:300]}, ip_address=ip)
+    notify(db, active_admin_ids(db), type="task.status_changed", for_admin=True,
+           title=f"{user.full_name} asks to cancel {task.task_code}", body=f"{task.title} · Reason: {reason[:200]}",
+           task_id=task.id, actor_id=user.id)
+    return task
+
+
+def decide_cancel(db: Session, admin: User, task: Task, approve: bool, reply: str | None, *, ip: str | None) -> Task:
+    if admin.role != UserRole.ADMIN.value:
+        raise ForbiddenError("Only the Boss can decide a cancel request.")
+    if task.cancel_requested_at is None or task.status == S.CANCELLED.value:
+        raise ServiceError("There is no cancel request on this task.")
+    who = task.cancel_requested_by_id
+    reason = task.cancel_reason
+    reply = (reply or "").strip() or None
+    if approve:
+        change_status(db, admin, task, S.CANCELLED, f"Cancel request approved. Reason: {reason}"
+                      + (f" — {reply}" if reply else ""), ip=ip)
+    log_activity(db, actor_id=admin.id, action="task.cancel_approved" if approve else "task.cancel_rejected",
+                 entity_type="task", entity_id=task.id,
+                 details={"task": task.task_code, "reason": reason, "reply": reply}, ip_address=ip)
+    task.cancel_requested_at, task.cancel_requested_by_id, task.cancel_reason = None, None, None
+    if who:
+        notify(db, [who], type="task.status_changed",
+               title=(f"{task.task_code} cancelled - the Boss approved your request" if approve
+                      else f"Cancel request for {task.task_code} rejected - please continue the task"),
+               body=reply or task.title, task_id=task.id, actor_id=admin.id)
+    return task
+
+
 # ----------------------------------------------------------------------------- status & progress
 
 
@@ -546,9 +648,13 @@ def change_status(
             )
     else:
         allowed = set(EMPLOYEE_TRANSITIONS.get(old, set())) if is_assigned(task, user) else set()
-        if task.assigner_id == user.id and old not in OWNER_LOCKED:
-            allowed.add(S.CANCELLED.value)  # the person who assigned it may cancel it
+        if task.assigner_id == user.id and old not in OWNER_LOCKED and _is_manager(user):
+            # v2.75: Lallan Sir / Satish Sir (Management) may still cancel tasks they gave; everyone else
+            # asks the Boss with "Request cancellation"
+            allowed.add(S.CANCELLED.value)
         if new not in allowed:
+            if new == S.CANCELLED.value:
+                raise ForbiddenError("Use 'Request cancellation' - the Boss approves cancelling a task.")
             if new == S.COMPLETED.value:
                 raise ForbiddenError("Only the admin can mark a task as completed.")
             raise ForbiddenError(
@@ -719,6 +825,7 @@ class TaskFilters:
     assigned_by_me: bool = False  # employee: tasks I gave to others
     label_id: int | None = None  # v2.19: tasks under one label (mine; the Boss can use anyone's)
     starred: bool = False  # v2.19: only tasks I starred
+    view: str | None = None  # v2.75: today | overdue | upcoming | in_review | done | cancel_requests
 
 
 def _conditions(user: User, f: TaskFilters, on: date) -> list:
@@ -758,7 +865,56 @@ def _conditions(user: User, f: TaskFilters, on: date) -> list:
         conds.append(overdue_condition(on))
     elif f.overdue is False:
         conds.append(~overdue_condition(on))
+    if f.view:
+        conds.append(view_condition(f.view, on))
     return conds
+
+
+# v2.75 (Boss, 18 Dec 2026): the task views. "Work" = still to be done by the person (not sent for review,
+# not completed, not cancelled). Today = due today + everything overdue (shown red, on top).
+WORK_STATUSES = (S.NOT_STARTED.value, S.IN_PROGRESS.value, S.ON_HOLD.value, S.REVISION_REQUIRED.value)
+VIEWS = ("today", "overdue", "upcoming", "in_review", "done", "cancel_requests")
+
+
+def view_condition(view: str, on: date):
+    from datetime import timedelta
+
+    work = Task.status.in_(WORK_STATUSES)
+    if view == "today":
+        return and_(work, Task.due_date.is_not(None), Task.due_date <= on)
+    if view == "overdue":
+        return and_(work, Task.due_date.is_not(None), Task.due_date < on)
+    if view == "upcoming":
+        return and_(work, Task.due_date > on, Task.due_date <= on + timedelta(days=7))
+    if view == "in_review":
+        return Task.status == S.UNDER_REVIEW.value
+    if view == "done":
+        return Task.status == S.COMPLETED.value
+    if view == "cancel_requests":
+        return and_(Task.cancel_requested_at.is_not(None), Task.status != S.CANCELLED.value)
+    raise ServiceError("Unknown view.")
+
+
+def view_order(view: str, on: date) -> list:
+    prio = case(PRIORITY_ORDER, value=Task.priority, else_=0)
+    if view in ("today", "overdue"):  # overdue first (oldest first), then priority, then oldest task
+        return [case((Task.due_date < on, 0), else_=1), Task.due_date.asc(), prio.desc(), Task.id.asc()]
+    if view == "upcoming":
+        return [Task.due_date.asc(), prio.desc(), Task.id.asc()]
+    if view == "done":
+        return [Task.completed_at.desc().nulls_last(), Task.id.desc()]
+    return [Task.updated_at.desc(), Task.id.desc()]
+
+
+def view_counts(db: Session, user: User, *, assigned_by_me: bool = False) -> dict:
+    on = today()
+    base = _conditions(user, TaskFilters(assigned_by_me=assigned_by_me), on)
+    out = {}
+    for v in VIEWS:
+        if v == "done":
+            continue
+        out[v] = db.scalar(select(func.count(Task.id)).where(*base, view_condition(v, on))) or 0
+    return out
 
 
 def _order_by(sort: str, order: str):
@@ -795,8 +951,8 @@ def list_tasks(
     if f.starred:
         conds.append(labels.starred_condition(user))
     total = db.scalar(select(func.count(Task.id)).where(*conds)) or 0
-    ordering = _order_by(sort, order)
-    if pin_starred:  # v2.19: my starred tasks first
+    ordering = view_order(f.view, on) if f.view else _order_by(sort, order)
+    if pin_starred and not f.view:  # v2.19: my starred tasks first
         ordering = [case((labels.starred_condition(user), 0), else_=1), *ordering]
     stmt = (
         select(Task)

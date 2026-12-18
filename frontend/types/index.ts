@@ -115,6 +115,10 @@ export interface Task {
   /** v2.68: part of a recurring task */
   series_id?: number | null;
   series_label?: string | null;
+  /** v2.75: an employee asked the Boss to cancel this task */
+  cancel_requested_at?: string | null;
+  cancel_requested_by?: string | null;
+  cancel_reason?: string | null;
   series_status?: string | null;
   occurrence_no?: number | null;
   archived_at: string | null;

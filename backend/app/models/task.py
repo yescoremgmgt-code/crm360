@@ -110,6 +110,11 @@ class Task(Base):
 
     created_by: Mapped[User] = relationship(foreign_keys=[created_by_id])
     series: Mapped["TaskSeries | None"] = relationship("TaskSeries", foreign_keys=[series_id])  # noqa: F821
+    # v2.75: an employee asked the Boss to cancel this task (only the Boss can approve)
+    cancel_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    cancel_requested_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
+    cancel_requested_by: Mapped["User | None"] = relationship(foreign_keys=[cancel_requested_by_id])  # noqa: F821
     assigner: Mapped[User | None] = relationship(foreign_keys=[assigner_id])
     department: Mapped[Department | None] = relationship()
     assignees: Mapped[list["TaskAssignee"]] = relationship(

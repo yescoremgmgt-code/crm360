@@ -39,9 +39,12 @@ const selectCls =
 type SortKey = "task_number" | "title" | "priority" | "status" | "start_date" | "due_date" | "updated_at";
 
 // v2.19: quick tabs and grouping, remembered per person on this device
-type Tab = "all" | "starred" | "today" | "week" | "overdue";
+// v2.75: views worked out on the server (Today = due today + overdue, not yet sent for review)
+type Tab = "today" | "overdue" | "upcoming" | "in_review" | "done" | "cancel_requests" | "starred" | "all";
+const VIEW_TABS: Tab[] = ["today", "overdue", "upcoming", "in_review", "done", "cancel_requests"];
 type GroupBy = "none" | "due" | "status" | "priority" | "given" | "label";
-const TABS: [Tab, string][] = [["all", "All"], ["starred", "Starred"], ["today", "Due today"], ["week", "This week"], ["overdue", "Overdue"]];
+const TABS: [Tab, string][] = [["today", "Today"], ["overdue", "Overdue"], ["upcoming", "Upcoming"], ["in_review", "In review"],
+  ["done", "Done"], ["cancel_requests", "Cancel requests"], ["starred", "Starred"], ["all", "All"]];
 const GROUPS: [GroupBy, string][] = [["none", "No grouping"], ["due", "Due date"], ["status", "Status"], ["priority", "Priority"], ["given", "Who gave it"], ["label", "My label"]];
 const DUE_ORDER = ["Overdue", "Due today", "This week", "Later", "No due date", "Done"];
 const indiaToday = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
@@ -53,9 +56,9 @@ const plusDays = (iso: string, n: number) => {
 function loadView(key: string): { tab: Tab; group: GroupBy } {
   try {
     const v = JSON.parse(localStorage.getItem(key) || "{}");
-    return { tab: TABS.some(([k]) => k === v.tab) ? v.tab : "all", group: GROUPS.some(([k]) => k === v.group) ? v.group : "none" };
+    return { tab: TABS.some(([k]) => k === v.tab) ? v.tab : "today", group: GROUPS.some(([k]) => k === v.group) ? v.group : "none" };
   } catch {
-    return { tab: "all", group: "none" };
+    return { tab: "today", group: "none" };
   }
 }
 
@@ -82,8 +85,9 @@ export function TaskList({ role, fixedStatus, fixedAssigneeId, preset, allowCrea
   const [order, setOrder] = useState<"asc" | "desc">(preset?.order ?? "desc");
   const [page, setPage] = useState(1);
   const organise = !compact; // v2.19: tabs, labels, stars and grouping on full lists
-  const viewKey = `ct360.tasks.view.${role}${assignedByMe ? ".given" : ""}${fixedStatus ? `.${fixedStatus}` : ""}`;
-  const [tab, setTab] = useState<Tab>("all");
+  const viewKey = `ct360.tasks.view2.${role}${assignedByMe ? ".given" : ""}${fixedStatus ? `.${fixedStatus}` : ""}`;
+  const [tab, setTab] = useState<Tab>("today");
+  const [viewCounts, setViewCounts] = useState<Record<string, number>>({});
   const [groupBy, setGroupBy] = useState<GroupBy>("none");
   const [labelId, setLabelId] = useState("");
   const [myLabels, setMyLabels] = useState<TaskLabel[]>([]);
@@ -140,9 +144,7 @@ export function TaskList({ role, fixedStatus, fixedAssigneeId, preset, allowCrea
 
   const query = useMemo<TaskQuery>(() => {
     const s = fixedStatus ?? status;
-    const td = indiaToday();
-    const tabQ: Partial<TaskQuery> = !organise ? {} : tab === "starred" ? { starred: true } : tab === "today" ? { due_from: td, due_to: td }
-      : tab === "week" ? { due_from: td, due_to: plusDays(td, 6) } : tab === "overdue" ? { overdue: true } : {};
+    const tabQ: Partial<TaskQuery> = !organise ? {} : tab === "starred" ? { starred: true } : VIEW_TABS.includes(tab) ? { view: tab as TaskQuery["view"] } : {};
     const groupSort: Partial<TaskQuery> = groupBy === "due" ? { sort: "due_date", order: "asc" } : groupBy === "status" ? { sort: "status", order: "asc" }
       : groupBy === "priority" ? { sort: "priority", order: "desc" } : {};
     return {
@@ -188,6 +190,12 @@ export function TaskList({ role, fixedStatus, fixedAssigneeId, preset, allowCrea
       active = false;
     };
   }, [query, reloadKey]);
+
+  // v2.75: counts on the view tabs
+  useEffect(() => {
+    if (!organise || fixedStatus || fixedAssigneeId) return;
+    tasksService.viewCounts(!!assignedByMe).then(setViewCounts).catch(() => undefined);
+  }, [organise, fixedStatus, fixedAssigneeId, assignedByMe, reloadKey, data]);
 
   function toggleSort(key: SortKey) {
     if (sort === key) setOrder((o) => (o === "asc" ? "desc" : "asc"));
@@ -410,11 +418,15 @@ export function TaskList({ role, fixedStatus, fixedAssigneeId, preset, allowCrea
           {organise && (
             <div className="flex flex-col gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
-                {TABS.map(([k, label]) => (
+                {TABS.filter(([k]) => k !== "cancel_requests" || isAdmin || (viewCounts.cancel_requests ?? 0) > 0).map(([k, label]) => (
                   <button key={k} type="button" onClick={() => { setTab(k); saveView({ tab: k }); }}
                     className={cx("inline-flex items-center gap-1 rounded-full border px-3 py-1 text-sm",
                       tab === k ? "border-navy-700 bg-navy-50 font-medium text-navy-900" : "border-slate-300 text-slate-600 hover:bg-slate-50")}>
                     {k === "starred" && <Star className="h-3.5 w-3.5" aria-hidden />} {label}
+                    {viewCounts[k] != null && viewCounts[k] > 0 && (
+                      <span className={cx("rounded-full px-1.5 text-xs font-semibold",
+                        k === "overdue" || k === "cancel_requests" ? "bg-red-100 text-red-700" : "bg-slate-200 text-slate-700")}>{viewCounts[k]}</span>
+                    )}
                   </button>
                 ))}
                 <label className="ml-auto flex items-center gap-1.5 text-sm text-slate-600">
@@ -493,7 +505,7 @@ export function TaskList({ role, fixedStatus, fixedAssigneeId, preset, allowCrea
                       </tr>
                     )}
                     {!folded.includes(gk) && rows.map((t) => (
-                  <tr key={`${gk}-${t.id}`} className={cx("hover:bg-slate-50/70", t.archived_at && "opacity-60")}>
+                  <tr key={`${gk}-${t.id}`} className={cx(t.is_overdue && t.status !== "under_review" ? "bg-red-50/70 hover:bg-red-50" : "hover:bg-slate-50/70", t.archived_at && "opacity-60")}>
                     <td className="whitespace-nowrap px-3 py-3 font-mono text-xs text-slate-500">
                       {organise && (
                         <button type="button" onClick={() => void toggleStar(t)} className="mr-1.5 align-middle"

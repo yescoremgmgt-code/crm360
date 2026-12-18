@@ -93,6 +93,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "Command Center", href: "/admin/command-center", icon: Gauge },
   { label: "Team Members", href: "/admin/team", icon: Users },
   { label: "All Tasks", href: "/admin/tasks", icon: ListChecks },
+  { label: "Team today", href: "/admin/team-today", icon: CalendarCheck }, // v2.75
   { label: "My Tasks", href: "/admin/my-tasks", icon: ClipboardList },
   { label: "Lead Reports", href: "/admin/lead-reports", icon: TrendingUp },
   { label: "Sales Orders", href: "/admin/orders", icon: ReceiptText },
@@ -150,6 +151,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Marketing", href: "/employee/marketing", icon: Megaphone, feature: "marketing" }, // v2.39
   { label: "Order Pipeline", href: "/employee/orders/pipeline", icon: LayoutGrid, roles: ["management", "design_escalation"] },
   { label: "Vendors", href: "/employee/vendors", icon: Factory, roles: ["management"] },
+  { label: "Team today", href: "/employee/team-today", icon: CalendarCheck, roles: ["management"] }, // v2.75
   { label: "Roles & responsibilities", href: "/employee/responsibilities", icon: ScrollText, roles: ["management"] }, // v2.68
   { label: "Vendors Board", href: "/employee/boards/vendors", icon: Truck, roles: ["management"] },
   { label: "Paper Stock", href: "/employee/paper-stock", icon: Boxes, roles: ["paper"] }, // v2.33

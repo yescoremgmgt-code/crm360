@@ -1,6 +1,7 @@
 "use client";
 
 import { SeriesBanner } from "@/components/RepeatSection";
+import { CancelRequestBox } from "@/components/CancelRequestBox";
 import { Archive, ArrowLeft, CalendarDays, Gauge, Pencil, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
@@ -134,6 +135,8 @@ export function TaskDetail({ taskId, role }: { taskId: number; role: "admin" | "
   const ownerCanEdit = isOwner && !archived && !["under_review", "completed", "cancelled"].includes(task.status);
   // Tasks an employee assigned to others: they edit, cancel, follow, and give the first approval.
   const isAssigner = !isAdmin && !!user && task.assigner?.id === user.id;
+  // v2.75: only Lallan Sir / Satish Sir (Management) cancel tasks they gave directly; others ask the Boss
+  const isManager = !!user && (user.work_roles ?? []).includes("management");
   const iAmAssignee = !!user && task.assignees.some((a) => a.user.id === user.id);
   const canSubmit = !isAdmin && iAmAssignee && !archived && (task.status === "in_progress" || task.status === "revision_required");
   const lastDecision = approvals.find((a) => a.decision !== "pending");
@@ -147,7 +150,7 @@ export function TaskDetail({ taskId, role }: { taskId: number; role: "admin" | "
       ? ADMIN_TARGETS.filter((s) => s !== task.status)
       : [
           ...(iAmAssignee ? EMPLOYEE_NEXT[task.status] ?? [] : []),
-          ...(isAssigner && !done ? (["cancelled"] as TaskStatus[]) : []),
+          ...(isAssigner && !done && isManager ? (["cancelled"] as TaskStatus[]) : []),
         ];
   const followsMilestones = task.milestones_total > 0 && task.progress_mode === "auto";
   const canUpdateProgress =
@@ -173,6 +176,9 @@ export function TaskDetail({ taskId, role }: { taskId: number; role: "admin" | "
           <Alert>{actionError}</Alert>
         </div>
       )}
+      <CancelRequestBox task={task} isAdmin={isAdmin} canAsk={!isAdmin && !archived && !done && !underReview
+        && !task.cancel_requested_at && (iAmAssignee || task.created_by?.id === user?.id) && !(isAssigner && isManager)}
+        onDone={applyUpdate} />
       {task.series_id && task.series_label && (
         <div className="mb-4">
           <SeriesBanner seriesId={task.series_id} label={task.series_label} status={task.series_status ?? "active"} occurrence={task.occurrence_no} />

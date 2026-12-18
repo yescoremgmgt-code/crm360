@@ -49,6 +49,7 @@ def list_tasks(
     include_archived: bool = False,
     label_id: int | None = None,
     starred: bool = False,
+    view: str | None = Query(default=None, pattern="^(today|overdue|upcoming|in_review|done|cancel_requests)$"),
     sort: SortField = "updated_at",
     order: Literal["asc", "desc"] = "desc",
     page: int = Query(default=1, ge=1),
@@ -70,6 +71,7 @@ def list_tasks(
         assigned_by_me=assigned_by_me,
         label_id=label_id,
         starred=starred,
+        view=view,
     )
     items, total, on = svc.list_tasks(
         db, user, filters, sort=sort, order=order, page=page, page_size=page_size, pin_starred=True
@@ -141,6 +143,18 @@ def recurring_action(series_id: int, action: str, request: Request, user: Curren
     return task_series.out(db, user, s)
 
 
+@router.get("/view-counts")
+def view_counts(user: CurrentUser, db: DbDep, assigned_by_me: bool = False) -> dict:
+    """v2.75: counts for the Today / Overdue / Upcoming / In review / Cancel requests tabs."""
+    return svc.view_counts(db, user, assigned_by_me=assigned_by_me)
+
+
+@router.get("/team-today")
+def team_today(user: CurrentUser, db: DbDep) -> list[dict]:
+    """v2.75: the Boss, Lallan Sir and Satish Sir - each person's tasks for today."""
+    return svc.team_today(db, user)
+
+
 @router.get("/calendar", response_model=list[CalendarItem])
 def calendar(
     user: CurrentUser,
@@ -198,6 +212,31 @@ def update_task(task_id: int, payload: TaskUpdate, request: Request, user: Curre
 def change_status(task_id: int, payload: StatusChange, request: Request, user: CurrentUser, db: DbDep):
     task = svc.get_task_for_user(db, user, task_id)
     svc.change_status(db, user, task, payload.status, payload.note, ip=client_ip(request))
+    db.commit()
+    return _fresh(db, user, task_id)
+
+
+class CancelRequestIn(BaseModel):  # v2.75
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+class CancelDecisionIn(BaseModel):
+    approve: bool
+    reply: str | None = Field(default=None, max_length=1000)
+
+
+@router.post("/{task_id}/cancel-request", response_model=TaskOut)
+def cancel_request(task_id: int, payload: CancelRequestIn, request: Request, user: CurrentUser, db: DbDep):
+    task = svc.get_task_for_user(db, user, task_id)
+    svc.request_cancel(db, user, task, payload.reason, ip=client_ip(request))
+    db.commit()
+    return _fresh(db, user, task_id)
+
+
+@router.post("/{task_id}/cancel-decision", response_model=TaskOut)
+def cancel_decision(task_id: int, payload: CancelDecisionIn, request: Request, user: CurrentUser, db: DbDep):
+    task = svc.get_task_for_user(db, user, task_id)
+    svc.decide_cancel(db, user, task, payload.approve, payload.reply, ip=client_ip(request))
     db.commit()
     return _fresh(db, user, task_id)
 

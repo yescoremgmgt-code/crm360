@@ -58,6 +58,10 @@ class TaskOut(BaseModel):
     # v2.68: part of a recurring task
     series_id: int | None = None
     series_label: str | None = None
+    # v2.75: an employee asked the Boss to cancel this task
+    cancel_requested_at: datetime | None = None
+    cancel_requested_by: str | None = None
+    cancel_reason: str | None = None
     series_status: str | None = None
     occurrence_no: int | None = None
     archived_at: datetime | None

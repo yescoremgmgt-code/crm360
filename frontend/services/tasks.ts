@@ -22,6 +22,12 @@ import type {
   UserBrief,
 } from "@/types";
 
+/** v2.75: one person's day (Team today). */
+export type TeamDay = {
+  id: number; name: string; designation: string | null; today: number; overdue: number; in_review: number; done_today: number;
+  tasks: { id: number; code: string; title: string; status: string; priority: string; due_date: string; overdue: boolean }[];
+};
+
 export interface TaskQuery {
   q?: string;
   status?: TaskStatus[];
@@ -40,6 +46,7 @@ export interface TaskQuery {
   /** v2.19 */
   label_id?: number;
   starred?: boolean;
+  view?: "today" | "overdue" | "upcoming" | "in_review" | "done" | "cancel_requests"; // v2.75
   sort?: string;
   order?: "asc" | "desc";
   page?: number;
@@ -86,6 +93,12 @@ export type TaskSeries = {
 
 export const tasksService = {
   list: (params: TaskQuery = {}) => api<TaskList>(`/tasks${toQuery(params)}`),
+  // v2.75
+  viewCounts: (assignedByMe = false) => api<Record<string, number>>(`/tasks/view-counts${assignedByMe ? "?assigned_by_me=true" : ""}`),
+  teamToday: () => api<TeamDay[]>("/tasks/team-today"),
+  cancelRequest: (id: number, reason: string) => api<Task>(`/tasks/${id}/cancel-request`, { method: "POST", body: { reason } }),
+  cancelDecision: (id: number, approve: boolean, reply?: string) =>
+    api<Task>(`/tasks/${id}/cancel-decision`, { method: "POST", body: { approve, reply: reply || null } }),
   // v2.19: personal labels and stars
   labels: (everyone = false) => api<{ labels: TaskLabel[]; colors: string[] }>(`/task-labels${everyone ? "?everyone=true" : ""}`),
   createLabel: (name: string, color: string) => api<TaskLabel>("/task-labels", { method: "POST", body: { name, color } }),
