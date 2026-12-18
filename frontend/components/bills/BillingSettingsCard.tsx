@@ -8,7 +8,7 @@ import { errorMessage } from "@/lib/api";
 import { BillLookSection, type Look } from "@/components/bills/BillLookSection";
 import { billsService, type BillingProfile, type BusinessRow, type StateOpt } from "@/services/bills";
 
-type Form = Record<keyof Omit<BillingProfile, "business" | "business_label" | "is_active" | "default_gst" | "theme_design" | "theme_color" | "show_bank" | "logo_file">, string> & {
+type Form = Record<keyof Omit<BillingProfile, "business" | "business_label" | "is_active" | "default_gst" | "theme_design" | "theme_color" | "show_bank" | "logo_file" | "discount_on_total">, string> & {
   default_gst: string;
   is_active: boolean;
 } & Look; // v2.71
