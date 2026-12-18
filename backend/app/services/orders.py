@@ -125,6 +125,9 @@ STATUSES: dict[str, str] = {
     "awaiting_designer": "Waiting for a Designer",  # v2.29
     "awaiting_bill": "Digital Marketing – Bill / Payment Pending",  # v2.54
     "awaiting_approval": "Awaiting Lallan Sir's approval for plate",  # v2.66
+    "final_copy_needed": "Final copy needed from the designer",  # v2.76
+    "final_copy_review": "Final copy — waiting for Lallan Sir's approval",  # v2.76
+    "ready_to_send": "Ready to send plate",  # v2.76
     "called": "Called – Connected",
     "not_connected": "Called – Not Connected",
     "callback_required": "Customer Callback Required",
@@ -173,6 +176,9 @@ ACTION_LABELS: dict[str, str] = {
     "order.version_files_added": "Files added to a design proof",
     "order.pay_later_on": "Made a credit order (payment later)",
     "order.plate_approved": "Approved for plate",  # v2.66
+    "order.final_copy_uploaded": "Final copy uploaded for approval",  # v2.76
+    "order.final_copy_sent_back": "Final copy sent back to the designer",  # v2.76
+    "order.plate_emailed": "Plate files e-mailed to the printer",  # v2.76
     "order.plate_sent_back": "Sent back to sales review before plate",  # v2.66
     "order.pay_later_off": "Credit order switched off",
     "order.stage_set": "Stage set directly",  # v2.43
@@ -227,7 +233,8 @@ FILE_OPTIONS: dict[str, str] = {
     "right_attach_pocket": "Right attach pocket",
 }
 
-FILE_CATEGORIES = {"order", "customer_matter", "design_proof", "bill", "challan", "dispatch", "other"}
+FILE_CATEGORIES = {"order", "customer_matter", "design_proof", "bill", "challan", "dispatch", "other",
+                   "final_copy"}  # v2.76: the final copy images Lallan Sir approves before the plate
 
 # Fields shown in "what changed" (old → new), in form order.
 FIELD_LABELS: dict[str, str] = {

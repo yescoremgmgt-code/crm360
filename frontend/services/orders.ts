@@ -132,6 +132,7 @@ export interface OrderPermissions {
   change_salesperson?: boolean; // v2.22
   plate: boolean;
   plate_approve?: boolean; // v2.66: Lallan Sir / Boss
+  final_copy_upload?: boolean; // v2.76: the designer uploads the final copy
   download_design?: boolean;
   pdf?: boolean;
   make_bill?: boolean;
@@ -371,6 +372,10 @@ export interface OrderEvent {
   created_at: string;
 }
 
+/** v2.76: a job in "Ready to send plate". */
+export type PlateReadyJob = { id: number; order_code: string; customer_name: string; customer_company: string | null;
+  products: string[]; approved_at: string | null };
+
 export interface OrderFile {
   id: number;
   category: string;
@@ -512,6 +517,15 @@ export const ordersService = {
   cancel: (id: number, reason: string) => api<Order>(`/orders/${id}/cancel`, { method: "POST", body: { reason } }),
   events: (id: number) => api<OrderEvent[]>(`/orders/${id}/events`),
   files: (id: number) => api<OrderFile[]>(`/orders/${id}/files`),
+  // v2.76: final copy + "Ready to send plate"
+  uploadFinalCopy: (id: number, files: File[], remarks: string) => {
+    const form = new FormData();
+    files.forEach((f) => form.append("files", f));
+    if (remarks) form.append("remarks", remarks);
+    return apiUpload<Order>(`/orders/${id}/final-copy`, form);
+  },
+  plateReady: () => api<PlateReadyJob[]>("/plate/ready"),
+  plateSend: (form: FormData) => apiUpload<{ sent: number; to: string; attached: number; drive_links: number }>("/plate/send", form),
   upload: (id: number, file: File, category: string) => {
     const form = new FormData();
     form.append("file", file);

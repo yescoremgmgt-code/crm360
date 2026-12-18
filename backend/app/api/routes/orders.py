@@ -1029,6 +1029,50 @@ def plate_approve(order_id: int, payload: RemarksIn, request: Request, user: Cur
     return _out(db, user, o)
 
 
+@router.post("/orders/{order_id}/final-copy", response_model=OrderOut)
+async def final_copy(order_id: int, request: Request, user: CurrentUser, db: DbDep,
+                     files: list[UploadFile] = File(...), remarks: str | None = Form(default=None)):
+    """v2.76: the designer uploads the final copy images for Lallan Sir's approval."""
+    o = svc.get_order(db, user, order_id)
+    await prod.upload_final_copy(db, user, o, files, remarks, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
+
+
+@router.get("/plate/ready")
+def plate_ready(user: CurrentUser, db: DbDep) -> list[dict]:
+    """v2.76: the Designer In-charge's "Ready to send plate" list."""
+    from app.services import plate_send
+
+    return [plate_send.ready_out(o) for o in plate_send.ready_orders(db, user)]
+
+
+@router.post("/plate/send")
+async def plate_send_jobs(request: Request, user: CurrentUser, db: DbDep) -> dict:
+    """v2.76: e-mail the ticked jobs' CDR files to the printer from the company Gmail.
+    Form fields: order_ids (comma separated), vendor_id, note, and files in cdr_<order id> (one or more each)."""
+    from app.services import plate_send
+    from app.services.errors import ServiceError as _SE
+
+    form = await request.form(max_files=200)
+    try:
+        ids = [int(x) for x in str(form.get("order_ids") or "").split(",") if x.strip()]
+        vendor_id = int(str(form.get("vendor_id") or "0"))
+    except ValueError as e:
+        raise _SE("Tick the jobs and choose the printer.") from e
+    files: dict[int, list] = {}
+    for key, val in form.multi_items():
+        if key.startswith("cdr_") and hasattr(val, "filename") and val.filename:
+            try:
+                files.setdefault(int(key[4:]), []).append(val)
+            except ValueError:
+                continue
+    out = await plate_send.send(db, user, order_ids=ids, vendor_id=vendor_id,
+                                note=str(form.get("note") or "") or None, files=files, ip=client_ip(request))
+    db.commit()
+    return out
+
+
 @router.post("/orders/{order_id}/plate-send-back", response_model=OrderOut)
 def plate_send_back(order_id: int, payload: ReasonIn, request: Request, user: CurrentUser, db: DbDep):
     """v2.66: back to the salesperson's sales review, with the reason."""

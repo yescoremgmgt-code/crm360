@@ -1,4 +1,5 @@
 import {
+  Send,
   ScrollText,
   FileText,
   HardDrive,
@@ -94,6 +95,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "Team Members", href: "/admin/team", icon: Users },
   { label: "All Tasks", href: "/admin/tasks", icon: ListChecks },
   { label: "Team today", href: "/admin/team-today", icon: CalendarCheck }, // v2.75
+  { label: "Ready to send plate", href: "/admin/plate-ready", icon: Send }, // v2.76
   { label: "My Tasks", href: "/admin/my-tasks", icon: ClipboardList },
   { label: "Lead Reports", href: "/admin/lead-reports", icon: TrendingUp },
   { label: "Sales Orders", href: "/admin/orders", icon: ReceiptText },
@@ -156,6 +158,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Vendors Board", href: "/employee/boards/vendors", icon: Truck, roles: ["management"] },
   { label: "Paper Stock", href: "/employee/paper-stock", icon: Boxes, roles: ["paper"] }, // v2.33
   { label: "Designers Board", href: "/employee/boards/designers", icon: Palette, roles: ["management", "designer_incharge"] },
+  { label: "Ready to send plate", href: "/employee/plate-ready", icon: Send, roles: ["designer_incharge"] }, // v2.76
   { label: "My Board", href: "/employee/boards/my-design", icon: Palette, roles: ["designer"] }, // v2.55: own jobs
   { label: "Attendance record", href: "/employee/attendance", icon: CalendarCheck, roles: ["management", "designer_incharge"] }, // v2.50 / v2.52
   { label: "Bills", href: "/employee/bills", icon: FileText, roles: ["salesperson", "management"] },

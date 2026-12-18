@@ -229,6 +229,7 @@ class OrderPermissions(BaseModel):
     modify_free: bool = False  # v2.73: the salesperson's one change without approval
     change_salesperson: bool = False  # v2.22
     plate_approve: bool = False  # v2.66
+    final_copy_upload: bool = False  # v2.76: the designer uploads the final copy
     plate: bool = False
     download_design: bool = False
     pdf: bool = False  # v2.13

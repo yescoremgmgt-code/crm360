@@ -13,6 +13,7 @@ import {
   ordersService,
   vendorsService,
   type Order,
+  type OrderFile,
   type ProcessRow,
   type ProcessUpdate,
   type ProductionOverview,
@@ -163,9 +164,15 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
         </div>
       ) : null)}
       {error && <div className="mb-2"><Alert>{error}</Alert></div>}
+      {order.stage === "plate" && ["final_copy_needed", "final_copy_review"].includes(order.stage_status) && (
+        <FinalCopyBox order={order} onDone={onDone} />
+      )}
       {order.can.plate_approve && <PlateApproval order={order} onDone={onDone} />}
-      {order.stage === "plate" && order.stage_status === "awaiting_approval" && !order.can.plate_approve && (
-        <p className="text-sm text-amber-700">Waiting for Lallan Sir&apos;s approval. After that the Designer In-charge sends the plate.</p>
+      {order.stage === "plate" && ["awaiting_approval", "final_copy_review"].includes(order.stage_status) && !order.can.plate_approve && (
+        <p className="text-sm text-amber-700">Waiting for Lallan Sir&apos;s approval of the final copy. After that the Designer In-charge sends the plate.</p>
+      )}
+      {order.stage === "plate" && order.stage_status === "ready_to_send" && (
+        <p className="mb-2 text-sm text-emerald-700">Final copy approved — in the Designer In-charge&apos;s &quot;Ready to send plate&quot; list.</p>
       )}
       {order.can.plate && (
         <div className="space-y-3 rounded-lg border border-slate-200 p-3">
@@ -203,6 +210,65 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
 }
 
 /** v2.66: Lallan Sir / the Boss approve the order for plate, or send it back to the salesperson. */
+/** v2.76: the designer uploads the final copy (images); everyone on the order can see it. */
+function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
+  const [files, setFiles] = useState<OrderFile[]>([]);
+  const [picked, setPicked] = useState<File[]>([]);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    ordersService.files(order.id).then((l) => setFiles(l.filter((f) => f.category === "final_copy"))).catch(() => undefined);
+  }, [order.id, order.stage_status]);
+  const canUpload = !!order.can.final_copy_upload;
+  async function upload() {
+    if (!picked.length) { setErr("Choose the final copy image(s)."); return; }
+    setBusy(true);
+    setErr(null);
+    try {
+      onDone(await ordersService.uploadFinalCopy(order.id, picked, note.trim()));
+      setPicked([]);
+      setNote("");
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="mb-3 space-y-2 rounded-lg border border-indigo-200 bg-indigo-50/60 p-3">
+      <p className="text-sm font-medium text-indigo-900">
+        Final copy {order.stage_status === "final_copy_needed" ? "— needed from the designer" : "— waiting for Lallan Sir's approval"}
+      </p>
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {files.map((f) => (
+            <a key={f.id} href={ordersService.fileUrl(f.id)} target="_blank" rel="noreferrer" title={f.original_filename}
+              className="block overflow-hidden rounded-md bg-white ring-1 ring-indigo-200">
+              {f.content_type.startsWith("image/")
+                // eslint-disable-next-line @next/next/no-img-element
+                ? <img src={ordersService.fileUrl(f.id)} alt={f.original_filename} className="h-28 w-auto max-w-[220px] object-contain" />
+                : <span className="block px-3 py-4 text-xs text-slate-700">{f.original_filename}</span>}
+            </a>
+          ))}
+        </div>
+      )}
+      {canUpload && (
+        <div className="space-y-2">
+          <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(e) => setPicked(Array.from(e.target.files ?? []))}
+            className="block text-sm" />
+          <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Note for Lallan Sir (optional)"
+            className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm" />
+          {err && <Alert>{err}</Alert>}
+          <Button loading={busy} onClick={() => void upload()}>
+            {order.stage_status === "final_copy_review" ? "Add / replace images & send again" : "Send final copy for approval"}
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function PlateApproval({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState("");
@@ -222,13 +288,15 @@ function PlateApproval({ order, onDone }: { order: Order; onDone: (o: Order) => 
   };
   return (
     <div className="mb-3 space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3">
-      <p className="text-sm font-medium text-amber-900">Approve this order for plate?</p>
-      <p className="text-xs text-amber-800">Check the approved design, payment and order details. After approval the Designer In-charge sends the plate.</p>
+      <p className="text-sm font-medium text-amber-900">{order.stage_status === "final_copy_review" ? "Approve the final copy?" : "Approve this order for plate?"}</p>
+      <p className="text-xs text-amber-800">Check the final copy above, the payment and the order details. After approval the job goes to the Designer In-charge&apos;s &quot;Ready to send plate&quot; list.</p>
       <TextAreaField label="Remarks (needed only to send back)" name="plate-approval" value={text} onChange={(e) => setText(e.target.value)} maxLength={2000} rows={2} />
       {err && <Alert>{err}</Alert>}
       <div className="flex flex-wrap justify-end gap-2">
-        <Button variant="secondary" loading={busy === "back"} disabled={!!busy} onClick={() => void act("back")}>Send back to salesperson</Button>
-        <Button loading={busy === "approve"} disabled={!!busy} onClick={() => void act("approve")}>Approve for plate</Button>
+        <Button variant="secondary" loading={busy === "back"} disabled={!!busy} onClick={() => void act("back")}>
+          {order.stage_status === "final_copy_review" ? "Send back to designer" : "Send back to salesperson"}</Button>
+        <Button loading={busy === "approve"} disabled={!!busy} onClick={() => void act("approve")}>
+          {order.stage_status === "final_copy_review" ? "Approve final copy" : "Approve for plate"}</Button>
       </div>
     </div>
   );

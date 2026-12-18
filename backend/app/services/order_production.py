@@ -122,7 +122,11 @@ def can_update(user: User, process: str) -> bool:
     return base.has_role(user, PROCESSES[process]["role"])
 
 
-AWAITING_APPROVAL = "awaiting_approval"  # v2.66: plate stage, waiting for Lallan Sir (or the Boss)
+AWAITING_APPROVAL = "awaiting_approval"  # v2.66 (old orders only; v2.76 replaced it with the final copy steps)
+FINAL_NEEDED = "final_copy_needed"  # v2.76: the designer uploads the final copy
+FINAL_REVIEW = "final_copy_review"  # v2.76: waiting for Lallan Sir / the Boss
+READY_TO_SEND = "ready_to_send"  # v2.76: the Designer In-charge emails the CDR to the printer
+PRE_PLATE = (AWAITING_APPROVAL, FINAL_NEEDED, FINAL_REVIEW)
 
 
 def plate_approver(user: User) -> bool:
@@ -130,12 +134,19 @@ def plate_approver(user: User) -> bool:
     return base.has_role(user, "plate")
 
 
+def final_copy_uploader(user: User, o: SalesOrder) -> bool:
+    """v2.76: the order's designer (or the Designer In-charge / the Boss) uploads the final copy."""
+    return o.designer_id == user.id or base.is_design_incharge(user) or base.is_admin(user)
+
+
 def production_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
-    awaiting = o.stage == "plate" and o.stage_status == AWAITING_APPROVAL
+    awaiting = o.stage == "plate" and o.stage_status in PRE_PLATE
     return {
         # v2.66: after Lallan Sir's approval the Designer In-charge sends the plate (the Boss too)
         "plate": base.is_design_incharge(user) and o.stage == "plate" and not awaiting,
-        "plate_approve": plate_approver(user) and awaiting,
+        # v2.76: approve the final copy (once uploaded); old orders still "awaiting_approval" are approved as before
+        "plate_approve": plate_approver(user) and o.stage == "plate" and o.stage_status in (AWAITING_APPROVAL, FINAL_REVIEW),
+        "final_copy_upload": final_copy_uploader(user, o) and o.stage == "plate" and o.stage_status in (FINAL_NEEDED, FINAL_REVIEW),
         "production_any": o.stage == "production" and any(can_update(user, k) for k in PROCESSES),
     }
 
@@ -168,8 +179,8 @@ def blocked_by(rows: dict[str, OrderProcess], process: str) -> str | None:
 def set_plate(db: Session, user: User, o: SalesOrder, *, status: str, vendor_id: int | None,
               remarks: str | None, ip: str | None, vendor_sent_on: date | None = None) -> SalesOrder:
     if not production_permissions(user, o)["plate"]:
-        if o.stage == "plate" and o.stage_status == AWAITING_APPROVAL:
-            raise ForbiddenError("This order is waiting for Lallan Sir's approval before the plate.")
+        if o.stage == "plate" and o.stage_status in PRE_PLATE:
+            raise ForbiddenError("This order's final copy isn't approved by Lallan Sir yet.")
         raise ForbiddenError("Only the Designer In-charge can update the plate, after Lallan Sir has approved the order.")
     if status not in PLATE_STATUSES:
         raise ServiceError("Unknown plate status.", field="status")
@@ -544,10 +555,10 @@ def queue_condition(user: User):
     from sqlalchemy import and_, or_
 
     conds = []
-    if plate_approver(user):  # v2.66: orders waiting for plate approval
-        conds.append(and_(SalesOrder.stage == "plate", SalesOrder.stage_status == AWAITING_APPROVAL))
+    if plate_approver(user):  # v2.66 / v2.76: final copies waiting for approval
+        conds.append(and_(SalesOrder.stage == "plate", SalesOrder.stage_status.in_((AWAITING_APPROVAL, FINAL_REVIEW))))
     if base.is_design_incharge(user):  # v2.66: approved orders, plate to send
-        conds.append(and_(SalesOrder.stage == "plate", SalesOrder.stage_status != AWAITING_APPROVAL))
+        conds.append(and_(SalesOrder.stage == "plate", SalesOrder.stage_status.not_in(PRE_PLATE)))
     mine = [k for k in PROCESSES if base.has_role(user, PROCESSES[k]["role"])]
     if mine:
         open_steps = select(OrderProcess.order_id).where(
@@ -575,11 +586,43 @@ def approve_plate(db: Session, user: User, o: SalesOrder, remarks: str | None, *
     if not production_permissions(user, o)["plate_approve"]:
         raise ForbiddenError("Only Lallan Sir or the Boss can approve an order for plate, while it is waiting.")
     before = (o.stage, o.stage_status)
-    o.stage_status = "pending"
+    o.stage_status = READY_TO_SEND  # v2.76: into the Designer In-charge's "Ready to send plate" tab
     base._event(db, o, user, "order.plate_approved", remarks=(remarks or "").strip() or None, frm=before, ip=ip)
     base._notify(db, base.people_with_role(db, "designer_incharge"), type="order.plate",
-                 title=f"Approved for plate — {o.order_code}: {o.customer_name}",
-                 body=f"{o.product} × {o.quantity}. Send the plate.", order=o, actor=user)
+                 title=f"Final copy approved — ready to send plate: {o.order_code}",
+                 body=f"{o.customer_name} · {o.product} × {o.quantity}. Send it from 'Ready to send plate'.", order=o, actor=user)
+    return o
+
+
+async def upload_final_copy(db: Session, user: User, o: SalesOrder, uploads: list, remarks: str | None,
+                            *, ip: str | None) -> SalesOrder:
+    """v2.76: the designer uploads the final copy images and sends them to Lallan Sir / the Boss for approval."""
+    from app.services.orders import order_dir
+    from app.services.attachments import store_validated_upload
+    from app.models import OrderFile
+
+    if not production_permissions(user, o)["final_copy_upload"]:
+        raise ForbiddenError("The order's designer uploads the final copy, after the salesperson's review.")
+    if not uploads:
+        raise ServiceError("Choose the final copy image(s).", field="files")
+    if len(uploads) > 20:
+        raise ServiceError("Up to 20 images at a time.", field="files")
+    names = []
+    for up in uploads:
+        if not (up.filename or "").lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".pdf")):
+            raise ServiceError(f"{up.filename}: upload the final copy as JPG / PNG (or PDF).", field="files")
+        original, stored, size, sha, ctype = await store_validated_upload(up, order_dir(o.id))
+        db.add(OrderFile(order_id=o.id, category="final_copy", original_filename=original, stored_filename=stored,
+                         content_type=ctype, size_bytes=size, sha256=sha, uploaded_by_id=user.id))
+        names.append(original)
+    before = (o.stage, o.stage_status)
+    o.stage_status = FINAL_REVIEW
+    base._event(db, o, user, "order.final_copy_uploaded", remarks=(remarks or "").strip() or None,
+                details={"files": names}, frm=before if before[1] != FINAL_REVIEW else None, ip=ip)
+    base._notify(db, base.people_with_role(db, "plate"), type="order.plate",
+                 title=f"Approve the final copy — {o.order_code}: {o.customer_name}",
+                 body=f"{o.product} × {o.quantity}. {len(names)} image(s) from {user.full_name}.", order=o, actor=user)
+    db.flush()
     return o
 
 
@@ -590,6 +633,13 @@ def send_back_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: 
     if len(reason) < 5:
         raise ServiceError("Write what needs to be checked or corrected.", field="reason")
     before = (o.stage, o.stage_status)
+    if o.stage_status == FINAL_REVIEW:  # v2.76: the final copy goes back to the designer to fix
+        o.stage_status = FINAL_NEEDED
+        base._event(db, o, user, "order.final_copy_sent_back", remarks=reason, frm=before, ip=ip)
+        base._notify(db, [uid for uid in (o.designer_id,) if uid], type="order.plate",
+                     title=f"Final copy sent back — {o.order_code}: {o.customer_name}",
+                     body=f"Fix and upload again: {reason}", order=o, actor=user)
+        return o
     o.stage, o.stage_status = "sales_review", "pending_review"
     o.sales_reviewed_by_id = o.sales_reviewed_at = None
     base._event(db, o, user, "order.plate_sent_back", remarks=reason, frm=before, ip=ip)
