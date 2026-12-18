@@ -47,6 +47,10 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
   // v2.72: discount on the whole bill (the per-line discount box is gone)
   const [dMode, setDMode] = useState<TotalDiscount["mode"]>("amount");
   const [dValue, setDValue] = useState("");
+  // v2.74: "Set bill total" — the rates are worked out and the rest is a discount on the total
+  const [target, setTarget] = useState("");
+  const [fitBusy, setFitBusy] = useState(false);
+  const [fitMsg, setFitMsg] = useState<string | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -89,8 +93,11 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           });
           setLines(d.items.map((i) => ({
             description: i.description, hsn: i.hsn ?? "", quantity: String(i.quantity), unit: i.unit,
-            rate: i.rate === null ? "" : String(i.rate), discount: String(i.discount || ""), gst_rate: String(i.gst_rate),
+            rate: i.rate === null ? "" : String(i.rate), discount: "", gst_rate: String(i.gst_rate),
           })));
+          // v2.74: the paise from rounding the rates up are one discount on the total
+          const off = Number((d as { discount_on_total?: number }).discount_on_total ?? 0);
+          if (off > 0) { setDMode("amount"); setDValue(String(Math.round(off * 100) / 100)); }
         } else {
           const p = m.businesses.find((b) => b.key === "yes_print")?.profile;
           setLines([blank(p?.default_hsn ?? "", String(p?.default_gst ?? 18))]);
@@ -135,6 +142,23 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
 
   function set(i: number, k: keyof Line, v: string) {
     setLines((ls) => ls.map((l, j) => (j === i ? { ...l, [k]: v } : l)));
+  }
+
+  async function fitTotal() {
+    setFitMsg(null);
+    if (!(Number(target) > 0)) { setFitMsg("Type the bill total first."); return; }
+    setFitBusy(true);
+    try {
+      const r = await billsService.fitTotal({ business, customer_gstin: c.gstin || null, customer_state: c.state || null, items, target });
+      setLines((ls) => ls.map((l, k) => ({ ...l, rate: r.rates[k] ?? l.rate, discount: "" })));
+      setDMode("final");
+      setDValue(String(Math.round(Number(target))));
+      setFitMsg(`Rates set. Discount on total ₹${Number(r.discount).toLocaleString("en-IN", { minimumFractionDigits: 2 })} — bill ₹${Number(r.grand_total).toLocaleString("en-IN")}.`);
+    } catch (e) {
+      setFitMsg(errorMessage(e));
+    } finally {
+      setFitBusy(false);
+    }
   }
 
   async function submit() {
@@ -322,27 +346,49 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
               </dl>
             )}
             <div className="mt-4 border-t border-slate-200 pt-3">
-              <label className="mb-1 block text-sm font-medium text-slate-700">Discount on the total</label>
-              <div className="mb-2 flex flex-wrap gap-1">
-                {([["amount", "₹ off"], ["percent", "% off"], ["final", "Final amount"]] as const).map(([m, label]) => (
-                  <button key={m} type="button" onClick={() => setDMode(m)}
-                    className={cx("rounded-full border px-3 py-1 text-xs font-medium", dMode === m ? "border-navy-600 bg-navy-600 text-white" : "border-slate-300 text-slate-700 hover:bg-slate-50")}>
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <label className="mb-1 block text-sm font-medium text-slate-700">Set bill total (incl. GST)</label>
               <div className="flex gap-2">
-                <input type="number" min={0} step={dMode === "final" ? "1" : "0.01"} value={dValue} onChange={(e) => setDValue(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  placeholder={dMode === "final" ? "e.g. 1050" : dMode === "percent" ? "e.g. 10" : "e.g. 500"} />
-                {dValue && <Button variant="secondary" onClick={() => setDValue("")}>Clear</Button>}
+                <input type="number" min={1} step="1" value={target} onChange={(e) => setTarget(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void fitTotal(); } }}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="e.g. 1050" />
+                <Button variant="secondary" loading={fitBusy} onClick={() => void fitTotal()}>Apply</Button>
               </div>
               <p className="mt-1 text-xs text-slate-500">
-                {dMode === "final"
-                  ? "Type what the customer pays (incl. GST, whole rupees). The discount, taxable value and GST are worked out so the bill comes to exactly this."
-                  : dMode === "percent" ? "Percent off the bill before GST, spread over all lines; GST is worked out after."
-                    : "Rupees off the bill before GST, spread over all lines; GST is worked out after."}
+                Works out each product&apos;s rate from its quantity (rounded up to paise); the few rupees over become
+                one discount on the total, so the bill is exactly this amount.
               </p>
+              {fitMsg && <p className="mt-1 text-xs font-medium text-slate-700">{fitMsg}</p>}
+            </div>
+            <div className="mt-4 border-t border-slate-200 pt-3">
+              <label className="mb-1 block text-sm font-medium text-slate-700">Discount on the total</label>
+              {dMode === "final" && Number(dValue) > 0 ? (
+                <div className="flex items-center justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-sm">
+                  <span>Worked out so the bill is <b>₹{Number(dValue).toLocaleString("en-IN")}</b>
+                    {preview && Number(preview.discount_total ?? 0) > 0 && <> · discount ₹{Number(preview.discount_total).toLocaleString("en-IN", { minimumFractionDigits: 2 })}</>}</span>
+                  <Button variant="secondary" onClick={() => { setDValue(""); setDMode("amount"); setFitMsg(null); }}>Clear</Button>
+                </div>
+              ) : (
+                <>
+                  <div className="mb-2 flex flex-wrap gap-1">
+                    {([["amount", "₹ off"], ["percent", "% off"]] as const).map(([m, label]) => (
+                      <button key={m} type="button" onClick={() => setDMode(m)}
+                        className={cx("rounded-full border px-3 py-1 text-xs font-medium", dMode === m ? "border-navy-600 bg-navy-600 text-white" : "border-slate-300 text-slate-700 hover:bg-slate-50")}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-2">
+                    <input type="number" min={0} step="0.01" value={dValue} onChange={(e) => setDValue(e.target.value)}
+                      className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                      placeholder={dMode === "percent" ? "e.g. 10" : "e.g. 500"} />
+                    {dValue && <Button variant="secondary" onClick={() => setDValue("")}>Clear</Button>}
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {dMode === "percent" ? "Percent off the bill before GST. It shows as one discount on the total; GST is worked out after."
+                      : "Rupees off the bill before GST. It shows as one discount on the total; GST is worked out after."}
+                  </p>
+                </>
+              )}
             </div>
             {editId && (
               <div className="mt-3">

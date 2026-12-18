@@ -31,6 +31,10 @@ const LIGHT = {
 
 type Props = { bill: Bill; advance?: number | null };
 
+/** v2.74: quantity × rate (before the discount on the total) */
+const gross = (it: Bill["items"][number]) => Math.round(Number(it.quantity) * Number(it.rate) * 100) / 100;
+const discount = (bill: Bill) => Math.round(bill.items.reduce((a, it) => a + Number(it.discount || 0), 0) * 100) / 100;
+
 function hsnSummary(bill: Bill) {
   const hsn = new Map<string, { taxable: number; rate: number; cgst: number; sgst: number; igst: number }>();
   for (const it of bill.items) {
@@ -56,6 +60,7 @@ function ClassicBill({ bill, advance = null }: Props) {
   const intra = bill.supply_type === "intra";
   const cancelled = bill.status === "cancelled";
   const hsn = hsnSummary(bill);
+  const tot = !!s.discount_on_total; // v2.74: one discount on the total (bills made from v2.74)
   return (
     <article className="bill-print relative mx-auto max-w-[210mm] bg-white p-6 text-[13px] text-slate-900 shadow-xs ring-1 ring-slate-200 print:p-0 print:shadow-none print:ring-0">
       {cancelled && (
@@ -109,8 +114,8 @@ function ClassicBill({ bill, advance = null }: Props) {
             <th className="py-1.5 pr-2">HSN/SAC</th>
             <th className="py-1.5 pr-2 text-right">Qty</th>
             <th className="py-1.5 pr-2 text-right">Rate</th>
-            <th className="py-1.5 pr-2 text-right">Disc.</th>
-            <th className="py-1.5 pr-2 text-right">Taxable</th>
+            {!tot && <th className="py-1.5 pr-2 text-right">Disc.</th>}
+            {!tot && <th className="py-1.5 pr-2 text-right">Taxable</th>}
             <th className="py-1.5 pr-2 text-right">GST</th>
             <th className="py-1.5 text-right">Amount</th>
           </tr>
@@ -123,10 +128,10 @@ function ClassicBill({ bill, advance = null }: Props) {
               <td className="py-1.5 pr-2">{it.hsn ?? "—"}</td>
               <td className="py-1.5 pr-2 text-right tabular-nums">{Number(it.quantity).toLocaleString("en-IN")} {it.unit}</td>
               <td className="py-1.5 pr-2 text-right tabular-nums">{n2(it.rate)}</td>
-              <td className="py-1.5 pr-2 text-right tabular-nums">{Number(it.discount) ? n2(it.discount) : "—"}</td>
-              <td className="py-1.5 pr-2 text-right tabular-nums">{n2(it.taxable)}</td>
+              {!tot && <td className="py-1.5 pr-2 text-right tabular-nums">{Number(it.discount) ? n2(it.discount) : "—"}</td>}
+              {!tot && <td className="py-1.5 pr-2 text-right tabular-nums">{n2(it.taxable)}</td>}
               <td className="py-1.5 pr-2 text-right tabular-nums">{Number(it.gst_rate)}%</td>
-              <td className="py-1.5 text-right tabular-nums">{n2(it.total)}</td>
+              <td className="py-1.5 text-right tabular-nums">{n2(tot ? gross(it) : it.total)}</td>
             </tr>
           ))}
         </tbody>
@@ -159,6 +164,12 @@ function ClassicBill({ bill, advance = null }: Props) {
           </tbody>
         </table>
         <dl className="min-w-[220px] space-y-1 text-xs">
+          {tot && discount(bill) > 0 && (
+            <>
+              <T k="Amount" v={n2(Number(bill.taxable_total) + discount(bill))} />
+              <T k="Less: discount" v={`− ${n2(discount(bill))}`} />
+            </>
+          )}
           <T k="Taxable value" v={n2(bill.taxable_total)} />
           {intra ? (<><T k="CGST" v={n2(bill.cgst_total)} /><T k="SGST" v={n2(bill.sgst_total)} /></>) : <T k="IGST" v={n2(bill.igst_total)} />}
           {Number(bill.round_off) !== 0 && <T k="Round off" v={n2(bill.round_off)} />}
@@ -213,6 +224,7 @@ function ThemedBill({ bill, advance = null, bold }: Props & { bold: boolean }) {
   const intra = bill.supply_type === "intra";
   const cancelled = bill.status === "cancelled";
   const hsn = hsnSummary(bill);
+  const tot = !!s.discount_on_total; // v2.74
   const logo = s.logo_file ? `/api/bills/logo/${s.logo_file}` : null;
   const showBank = s.show_bank !== false && (s.bank_name || s.account_no || s.upi_id);
   const name = s.trade_name || s.legal_name;
@@ -308,8 +320,8 @@ function ThemedBill({ bill, advance = null, bold }: Props & { bold: boolean }) {
               <th className="px-2 py-2">HSN/SAC</th>
               <th className="px-2 py-2 text-right">Qty</th>
               <th className="px-2 py-2 text-right">Rate</th>
-              <th className="px-2 py-2 text-right">Disc.</th>
-              <th className="px-2 py-2 text-right">Taxable</th>
+              {!tot && <th className="px-2 py-2 text-right">Disc.</th>}
+              {!tot && <th className="px-2 py-2 text-right">Taxable</th>}
               <th className="px-2 py-2 text-right">GST</th>
               <th className="rounded-r-md px-2 py-2 text-right">Amount</th>
             </tr>
@@ -322,10 +334,10 @@ function ThemedBill({ bill, advance = null, bold }: Props & { bold: boolean }) {
                 <td className="px-2 py-1.5">{it.hsn ?? "—"}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{Number(it.quantity).toLocaleString("en-IN")} {it.unit}</td>
                 <td className="px-2 py-1.5 text-right tabular-nums">{n2(it.rate)}</td>
-                <td className="px-2 py-1.5 text-right tabular-nums">{Number(it.discount) ? n2(it.discount) : "—"}</td>
-                <td className="px-2 py-1.5 text-right tabular-nums">{n2(it.taxable)}</td>
+                {!tot && <td className="px-2 py-1.5 text-right tabular-nums">{Number(it.discount) ? n2(it.discount) : "—"}</td>}
+                {!tot && <td className="px-2 py-1.5 text-right tabular-nums">{n2(it.taxable)}</td>}
                 <td className="px-2 py-1.5 text-right tabular-nums">{Number(it.gst_rate)}%</td>
-                <td className="px-2 py-1.5 text-right font-medium tabular-nums">{n2(it.total)}</td>
+                <td className="px-2 py-1.5 text-right font-medium tabular-nums">{n2(tot ? gross(it) : it.total)}</td>
               </tr>
             ))}
           </tbody>
@@ -362,7 +374,13 @@ function ThemedBill({ bill, advance = null, bold }: Props & { bold: boolean }) {
             </table>
           </div>
           <dl className="min-w-[240px] space-y-1 text-xs">
-            <T k="Taxable value" v={n2(bill.taxable_total)} />
+            {tot && discount(bill) > 0 && (
+            <>
+              <T k="Amount" v={n2(Number(bill.taxable_total) + discount(bill))} />
+              <T k="Less: discount" v={`− ${n2(discount(bill))}`} />
+            </>
+          )}
+          <T k="Taxable value" v={n2(bill.taxable_total)} />
             {intra ? (<><T k="CGST" v={n2(bill.cgst_total)} /><T k="SGST" v={n2(bill.sgst_total)} /></>) : <T k="IGST" v={n2(bill.igst_total)} />}
             {Number(bill.round_off) !== 0 && <T k="Round off" v={n2(bill.round_off)} />}
             <div className="!mt-2 flex items-center justify-between rounded-lg px-3 py-2 text-sm font-bold text-white" style={{ background: c }}>

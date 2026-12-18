@@ -32,6 +32,7 @@ export interface BillingProfile {
   theme_color?: string | null;
   show_bank?: boolean;
   logo_file?: string | null;
+  discount_on_total?: boolean; // v2.74: set on the seller copy of bills made from v2.74
 }
 
 export interface BusinessRow { key: string; label: string; profile: Partial<BillingProfile> | null }
@@ -234,6 +235,9 @@ export const billsService = {
     api<{ businesses: BusinessRow[]; states: StateOpt[]; gst_rates: number[] }>(`/bills/settings/${business}`, { method: "PUT", body }),
   unbilled: () => api<UnbilledOrder[]>("/bills/unbilled"),
   draft: (orderId: number) => api<BillDraft>(`/bills/draft/${orderId}`),
+  // v2.74: "Set bill total" — rates (rounded up) + the discount on the total that make the bill exact
+  fitTotal: (body: { business: string; customer_gstin?: string | null; customer_state?: string | null; items: BillIn["items"]; target: Num }) =>
+    api<{ rates: string[]; discount: Num; grand_total: Num }>("/bills/fit-total", { method: "POST", body }),
   preview: (body: { business: string; customer_gstin?: string | null; customer_state?: string | null; items: BillIn["items"]; total_discount?: TotalDiscount | null }) =>
     api<BillPreview>("/bills/preview", { method: "POST", body }),
   list: (q: BillQuery = {}) => api<{ items: BillRow[]; total: number; page: number; page_size: number }>(`/bills${qs({ ...q })}`),

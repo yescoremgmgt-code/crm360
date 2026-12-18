@@ -54,6 +54,14 @@ class PreviewIn(BaseModel):
     total_discount: TotalDiscountIn | None = None  # v2.72
 
 
+class FitIn(BaseModel):  # v2.74: "Set bill total"
+    business: str = Field(max_length=20)
+    customer_gstin: str | None = Field(default=None, max_length=20)
+    customer_state: str | None = Field(default=None, max_length=60)
+    items: list[ItemIn] = Field(min_length=1, max_length=30)
+    target: Decimal = Field(gt=0, le=100_000_000)
+
+
 class CancelIn(BaseModel):
     reason: str = Field(min_length=5, max_length=1000)
 
@@ -317,6 +325,16 @@ def preview(payload: PreviewIn, user: CurrentUser, db: DbDep) -> dict:
             "lines": [{"taxable": ln["taxable"], "total": ln["total"], "discount": ln["discount"]} for ln in lines], **tot,
             "discount_total": sum((ln["discount"] for ln in lines), svc.Decimal("0")),
             "amount_in_words": svc.amount_in_words(tot["grand_total"])}
+
+
+@router.post("/bills/fit-total")
+def fit_total(payload: FitIn, user: CurrentUser, db: DbDep) -> dict:
+    """v2.74: the rates (rounded up) and the discount on the total that make the bill exactly `target`."""
+    p = db.get(svc.BillingProfile, payload.business)
+    gstin = (payload.customer_gstin or "").strip().upper()
+    code = gstin[:2] if len(gstin) == 15 else svc.state_code_for(payload.customer_state)
+    intra = bool(p and code and code == p.state_code)
+    return svc.fit_rates([i.model_dump() for i in payload.items], intra, payload.target)
 
 
 @router.get("/bills")

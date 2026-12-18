@@ -277,7 +277,7 @@ def draft_from_order(db: Session, user: User, order_id: int) -> dict:
         desc = it.product + (f" — {it.product_details}" if it.product_details else "")
         specs = ", ".join(x for x in (it.finished_size, it.paper_type, f"{it.gsm} GSM" if it.gsm else None) if x)
         rate, disc = _rate_for(it.taxable, it.quantity)
-        lines.append((f"{desc}{f' ({specs})' if specs else ''}", it.quantity, it.unit, rate, disc,
+        lines.append((f"{desc}{f' ({specs})' if specs else ''}", it.quantity, it.unit, rate, disc,  # disc -> total
                       float(it.gst_rate) if it.gst_rate is not None else None))
     if not lines:
         desc = o.product + (f" — {o.product_details}" if o.product_details else "")
@@ -301,9 +301,11 @@ def draft_from_order(db: Session, user: User, order_id: int) -> dict:
         "customer_gstin": o.gstin, "customer_phone": o.customer_phone,
         "customer_state": o.state or (STATES.get(o.gstin[:2]) if o.gstin else None),
         "items": [{"description": d, "hsn": p.default_hsn if p else None, "quantity": q, "unit": u,
-                   "rate": float(r) if r is not None else None, "discount": float(dc),
+                   "rate": float(r) if r is not None else None, "discount": 0,
                    "gst_rate": g if g is not None else (float(p.default_gst) if p else 18)}
                   for d, q, u, r, dc, g in lines],
+        # v2.74: the paise left from rounding the rates up become one discount on the total
+        "discount_on_total": float(sum((Decimal(str(dc)) for *_, dc, _g in lines), Decimal("0"))),
         "blocked": blocked, "order_amount": o.amount_total,
         # v2.54: shown on the bill page only (never printed on the bill)
         "received": paid["received"], "verified": paid["verified"],
@@ -317,6 +319,35 @@ def _next_number(db: Session, business: str, fy: str) -> int:
         "INSERT INTO invoice_counters (business, fy, last_no) VALUES (:b, :f, 1) "
         "ON CONFLICT (business, fy) DO UPDATE SET last_no = invoice_counters.last_no + 1 RETURNING last_no"
     ), {"b": business, "f": fy}).scalar_one()
+
+
+def fit_rates(items: list[dict], intra: bool, target) -> dict:
+    """v2.74 (Boss, 18 Dec 2026) "Set bill total": scale every line's rate in the same proportion so the bill
+    (incl. GST) comes to `target`; each rate is rounded UP to 2 decimals, and the few rupees / paise over the
+    target become one discount on the total (worked out by apply_total_discount mode "final")."""
+    from decimal import ROUND_CEILING
+
+    try:
+        target = money(target)
+    except Exception as e:  # noqa: BLE001
+        raise ServiceError("Enter the bill total as a number.", field="target") from e
+    if target <= 0 or target != target.quantize(Decimal("1")):
+        raise ServiceError("Enter the bill total in whole rupees (e.g. 1050).", field="target")
+    plain = [{**it, "discount": 0} for it in items]
+    lines, _ = compute(plain, intra)
+    weight = sum((ln["taxable"] * (1 + ln["gst_rate"] / 100) for ln in lines), Decimal("0"))
+    if weight <= 0:
+        raise ServiceError("Enter quantities and rates first.", field="target")
+    factor = target / weight
+    out = []
+    for it in plain:
+        r = Decimal(str(it.get("rate") or 0))
+        new = (r * factor).quantize(Decimal("0.01"), rounding=ROUND_CEILING) if r > 0 else Decimal("0")
+        out.append({**it, "rate": new})
+    fitted = apply_total_discount(out, intra, {"mode": "final", "value": target})
+    _, tot = compute(fitted, intra)
+    disc = sum((Decimal(str(x.get("discount") or 0)) for x in fitted), Decimal("0"))
+    return {"rates": [str(x["rate"]) for x in out], "discount": disc, "grand_total": tot["grand_total"]}
 
 
 def apply_total_discount(items: list[dict], intra: bool, disc: dict | None) -> list[dict]:
@@ -489,7 +520,8 @@ def create(db: Session, user: User, data: dict, *, ip: str | None) -> Invoice:
     inv = Invoice(
         invoice_no=f"{p.invoice_prefix}/{fy}/{seq:04d}", business=business, fy=fy, seq=seq, invoice_date=inv_date,
         order_id=order.id if order else None,
-        seller={k: (str(v) if isinstance(v, Decimal) else v) for k, v in profile_out(p).items()},
+        seller={**{k: (str(v) if isinstance(v, Decimal) else v) for k, v in profile_out(p).items()},
+                "discount_on_total": True},  # v2.74: the bill shows one discount on the total (no per-line column)
         customer_name=name[:200], customer_company=(data.get("customer_company") or "").strip()[:200] or None,
         customer_address=(data.get("customer_address") or "").strip() or None, customer_gstin=gstin,
         customer_phone=(data.get("customer_phone") or "").strip()[:40] or None,
