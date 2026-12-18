@@ -1,9 +1,9 @@
 """v2.76 (Boss, 18 Dec 2026): "Ready to send plate" — the Designer In-charge picks one or more jobs whose final
-copy Lallan Sir approved, attaches their CDR files, chooses the printer and presses Send. One e-mail goes from the
-company Gmail to the printer with the CDR files (each file over the Gmail limit goes to the company Google Drive
+copy Lallan Sir approved, attaches their CDR files, chooses the plate vendor and the printer and presses Send.
+One e-mail goes from the company Gmail to the PLATE VENDOR with the CDR files (each file over the Gmail limit goes to the company Google Drive
 and its link is put in the mail instead). The CDR files are NOT kept on the CRM server: they sit in a temporary
 folder only while the mail is sent, then they are deleted. On success every job is marked "plate sent" to that
-printer (the order moves to Production, as before).
+plate vendor (the order moves to Production) and the printer is recorded as its printing vendor (v2.77).
 """
 from __future__ import annotations
 
@@ -64,8 +64,10 @@ def ready_out(o: SalesOrder) -> dict:
             "approved_at": o.updated_at.isoformat() if o.updated_at else None}
 
 
-async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int, note: str | None,
-               files: dict[int, list], ip: str | None) -> dict:
+async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int, printer_id: int,
+               note: str | None, files: dict[int, list], ip: str | None) -> dict:
+    """v2.77: the e-mail goes to the PLATE VENDOR; the printer (one for all jobs in the send) is only recorded
+    in the CRM as each job's printing vendor - the e-mail says nothing about it."""
     from app.services import order_payments as pay
     from app.services.tasks import today
 
@@ -78,9 +80,14 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
         raise ServiceError(f"Up to {MAX_JOBS} jobs in one e-mail.")
     vendor = db.get(Vendor, vendor_id)
     if vendor is None or not vendor.is_active:
-        raise ServiceError("Choose an active printer.", field="vendor_id")
+        raise ServiceError("Choose an active plate vendor.", field="vendor_id")
+    if "plate" not in (vendor.services or []):
+        raise ServiceError(f"{vendor.name} isn't marked as a Plate vendor.", field="vendor_id")
     if not (vendor.email or "").strip():
         raise ServiceError(f"{vendor.name} has no e-mail address. Add it in Vendors first.", field="vendor_id")
+    printer = db.get(Vendor, printer_id) if printer_id else None
+    if printer is None or not printer.is_active or "printing" not in (printer.services or []):
+        raise ServiceError("Choose the printer (a vendor marked Printing).", field="printer_id")
     orders = {o.id: o for o in db.scalars(select(SalesOrder).options(selectinload(SalesOrder.items))
                                           .where(SalesOrder.id.in_(ids)))}
     for oid in ids:
@@ -160,9 +167,14 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
         names = [n for n, _ in saved[i]]
         prod.set_plate(db, user, o, status="sent", vendor_id=vendor.id, vendor_sent_on=on, ip=ip,
                        remarks=f"Emailed to {vendor.name} ({vendor.email.strip()}): {', '.join(names)}"
-                               + (f" · {note_t}" if note_t else ""))
+                               f" · printer: {printer.name}" + (f" · {note_t}" if note_t else ""))
+        pr = prod._by_key(prod.processes(db, o)).get("printing")  # v2.77: the printer is filled in for printing
+        if pr is not None and pr.vendor_id is None:
+            pr.vendor_id, pr.vendor_name = printer.id, printer.name
+            pr.vendor_contact = " · ".join(x for x in (printer.contact_person, printer.phone) if x) or None
         base._event(db, o, user, "order.plate_emailed", ip=ip,
-                    details={"vendor": vendor.name, "email": vendor.email.strip(), "files": names,
+                    details={"vendor": vendor.name, "email": vendor.email.strip(), "printer": printer.name, "files": names,
                              "drive_links": [links[(i, n)] for n in names if (i, n) in links], "gmail_id": msg_id,
                              "with": [orders[j].order_code for j in ids if j != i]})
-    return {"sent": len(ids), "to": vendor.email.strip(), "attached": len(attach), "drive_links": len(links)}
+    return {"sent": len(ids), "to": vendor.email.strip(), "printer": printer.name, "attached": len(attach),
+            "drive_links": len(links)}

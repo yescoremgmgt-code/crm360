@@ -1058,6 +1058,7 @@ async def plate_send_jobs(request: Request, user: CurrentUser, db: DbDep) -> dic
     try:
         ids = [int(x) for x in str(form.get("order_ids") or "").split(",") if x.strip()]
         vendor_id = int(str(form.get("vendor_id") or "0"))
+        printer_id = int(str(form.get("printer_id") or "0"))  # v2.77
     except ValueError as e:
         raise _SE("Tick the jobs and choose the printer.") from e
     files: dict[int, list] = {}
@@ -1067,7 +1068,7 @@ async def plate_send_jobs(request: Request, user: CurrentUser, db: DbDep) -> dic
                 files.setdefault(int(key[4:]), []).append(val)
             except ValueError:
                 continue
-    out = await plate_send.send(db, user, order_ids=ids, vendor_id=vendor_id,
+    out = await plate_send.send(db, user, order_ids=ids, vendor_id=vendor_id, printer_id=printer_id,
                                 note=str(form.get("note") or "") or None, files=files, ip=client_ip(request))
     db.commit()
     return out

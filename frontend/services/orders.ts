@@ -525,7 +525,7 @@ export const ordersService = {
     return apiUpload<Order>(`/orders/${id}/final-copy`, form);
   },
   plateReady: () => api<PlateReadyJob[]>("/plate/ready"),
-  plateSend: (form: FormData) => apiUpload<{ sent: number; to: string; attached: number; drive_links: number }>("/plate/send", form),
+  plateSend: (form: FormData) => apiUpload<{ sent: number; to: string; printer: string; attached: number; drive_links: number }>("/plate/send", form),
   upload: (id: number, file: File, category: string) => {
     const form = new FormData();
     form.append("file", file);
