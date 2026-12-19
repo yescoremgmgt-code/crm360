@@ -3,7 +3,7 @@
 import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw, Send } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useState, type ClipboardEvent, type Dispatch, type SetStateAction } from "react";
 
 import { ProtectedDesign } from "@/components/orders/DesignViewer";
 import { Alert, Badge, Button, Card, cx, Field, SelectField, TextAreaField } from "@/components/ui";
@@ -224,6 +224,83 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
   );
 }
 
+/** v2.79: choose files, paste screenshots (Ctrl+V after clicking the box) or drag & drop images; previews with ✕. */
+const FINAL_OK = /\.(jpe?g|png|webp|pdf)$/i;
+let pasteCount = 0;
+
+function FinalCopyPicker({ files, onChange }: { files: File[]; onChange: (f: File[]) => void }) {
+  const [urls, setUrls] = useState<string[]>([]);
+  const [drag, setDrag] = useState(false);
+  const [msg, setMsg] = useState<string | null>(null);
+  useEffect(() => {
+    const u = files.map((f) => (f.type.startsWith("image/") ? URL.createObjectURL(f) : ""));
+    setUrls(u);
+    return () => u.forEach((x) => x && URL.revokeObjectURL(x));
+  }, [files]);
+
+  function add(list: File[]) {
+    const ok = list.filter((f) => FINAL_OK.test(f.name));
+    setMsg(ok.length < list.length ? "Only JPG, PNG, WEBP or PDF files can be added." : null);
+    if (ok.length) onChange([...files, ...ok].slice(0, 20));
+  }
+
+  function onPaste(e: ClipboardEvent<HTMLDivElement>) {
+    const imgs: File[] = [];
+    for (const item of Array.from(e.clipboardData.items) as DataTransferItem[]) {
+      if (item.kind === "file" && item.type.startsWith("image/")) {
+        const blob = item.getAsFile();
+        if (!blob) continue;
+        pasteCount += 1;
+        const ext = blob.type === "image/jpeg" ? "jpg" : blob.type === "image/webp" ? "webp" : "png";
+        imgs.push(new File([blob], `screenshot-${pasteCount}.${ext}`, { type: blob.type || "image/png" }));
+      }
+    }
+    e.preventDefault();
+    if (!imgs.length) { setMsg("Nothing to paste — take a screenshot first (Win + Shift + S), then Ctrl+V here."); return; }
+    add(imgs);
+  }
+
+  return (
+    <div className="space-y-2">
+      <div
+        tabIndex={0}
+        role="button"
+        aria-label="Paste or drop the final copy here"
+        onPaste={onPaste}
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => { e.preventDefault(); setDrag(false); add(Array.from(e.dataTransfer.files) as File[]); }}
+        className={cx("cursor-text rounded-lg border-2 border-dashed px-3 py-4 text-center text-sm outline-none",
+          "focus:border-indigo-500 focus:bg-white", drag ? "border-indigo-500 bg-white" : "border-indigo-300 bg-indigo-50/40")}
+      >
+        <b>Click here, then press Ctrl+V</b> to paste a screenshot — or drag image files here.
+        <span className="mt-0.5 block text-xs text-slate-500">Take the screenshot with Win + Shift + S. Paste as many as you need.</span>
+      </div>
+      <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs font-medium text-indigo-800 hover:underline">
+        or choose files
+        <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf" className="hidden"
+          onChange={(e) => { add(Array.from(e.target.files ?? []) as File[]); e.target.value = ""; }} />
+      </label>
+      {msg && <p className="text-xs text-amber-700">{msg}</p>}
+      {files.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {files.map((f, i) => (
+            <div key={`${f.name}-${i}`} className="relative overflow-hidden rounded-md bg-white ring-1 ring-slate-200">
+              {urls[i]
+                // eslint-disable-next-line @next/next/no-img-element
+                ? <img src={urls[i]} alt={f.name} className="h-20 w-auto max-w-[160px] object-contain" />
+                : <span className="block px-3 py-6 text-xs text-slate-700">{f.name}</span>}
+              <button type="button" onClick={() => onChange(files.filter((_, k) => k !== i))} aria-label={`Remove ${f.name}`}
+                className="absolute right-0.5 top-0.5 rounded-full bg-slate-900/70 px-1.5 text-xs leading-5 text-white hover:bg-red-600">✕</button>
+              <span className="block max-w-[160px] truncate px-1 text-[10px] text-slate-500">{f.name}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** v2.66: Lallan Sir / the Boss approve the order for plate, or send it back to the salesperson. */
 /** v2.76: the designer uploads the final copy (images); everyone on the order can see it. */
 function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
@@ -237,7 +314,7 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
   }, [order.id, order.stage_status]);
   const canUpload = !!order.can.final_copy_upload;
   async function upload() {
-    if (!picked.length) { setErr("Choose the final copy image(s)."); return; }
+    if (!picked.length) { setErr("Paste or choose the final copy image(s)."); return; }
     setBusy(true);
     setErr(null);
     try {
@@ -270,8 +347,7 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
       )}
       {canUpload && (
         <div className="space-y-2">
-          <input type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={(e) => setPicked(Array.from(e.target.files ?? []))}
-            className="block text-sm" />
+          <FinalCopyPicker files={picked} onChange={setPicked} />
           <input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="Note for Lallan Sir (optional)"
             className="w-full rounded-md border border-slate-300 px-2 py-1 text-sm" />
           {err && <Alert>{err}</Alert>}
