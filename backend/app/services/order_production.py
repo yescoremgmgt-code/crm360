@@ -36,6 +36,7 @@ PROCESSES: dict[str, dict] = {
         "statuses": {"pending": "Paper Pending", "arranged": "Paper Arranged", "received": "Paper Received",
                      "shortage": "Paper Shortage / Issue"},
         "done": "received", "skippable": True, "after": [],
+        "hidden": True,  # v2.80 (Boss, 19 Dec 2026): paper arrangement switched off for now; logic kept
     },
     "lamination": {
         "label": "Lamination", "role": "lamination", "service": "lamination",
@@ -120,6 +121,73 @@ def production_can_view(user: User, o: SalesOrder) -> bool:
 
 def can_update(user: User, process: str) -> bool:
     return base.has_role(user, PROCESSES[process]["role"])
+
+
+# ----------------------------------------------------------------------------- v2.80: pocket & clipping work list
+
+def save_pocket_workers(db: Session, user: User, o: SalesOrder, rows: list[dict], *, ip: str | None) -> OrderProcess:
+    """Pocket & clipping split among several people (company staff without a CRM login, recorded by name):
+    files given, start / end date and rejected / damaged per person. The in-charge still marks the step
+    Completed with the final end date."""
+    if not can_update(user, "pocklet_clipping"):
+        raise ForbiddenError("Only the pocket & clipping team can update this.")
+    if o.stage != "production":
+        raise ServiceError("Production updates are only possible while the order is in production.")
+    p = _by_key(processes(db, o)).get("pocklet_clipping")
+    if p is None or p.status == NOT_REQUIRED:
+        raise ServiceError("Pocket & clipping isn't needed for this order.")
+    today = base_today()
+    clean, seen = [], set()
+    for i, r in enumerate(rows, start=1):
+        name = " ".join(str(r.get("name") or "").split())[:80]
+        if not name:
+            raise ServiceError(f"Row {i}: enter the person's name.", field="workers")
+        try:
+            files = int(r.get("files") or 0)
+            rejected = int(r.get("rejected") or 0)
+        except (TypeError, ValueError):
+            raise ServiceError(f"Row {i}: files and rejected must be whole numbers.", field="workers") from None
+        if files <= 0:
+            raise ServiceError(f"Row {i}: enter how many files {name} got.", field="workers")
+        if rejected < 0 or rejected > files:
+            raise ServiceError(f"Row {i}: rejected / damaged can't be more than the files given.", field="workers")
+        start, end = r.get("start") or None, r.get("end") or None
+        for d, lab in ((start, "start"), (end, "end")):
+            if d and str(d) > today.isoformat():
+                raise ServiceError(f"Row {i}: the {lab} date can't be in the future.", field="workers")
+        if start and end and str(end) < str(start):
+            raise ServiceError(f"Row {i}: the end date is before the start date.", field="workers")
+        rid = str(r.get("id") or "") or f"w{len(rows)}-{i}-{name[:6]}"
+        while rid in seen:
+            rid += "x"
+        seen.add(rid)
+        clean.append({"id": rid, "name": name, "files": files, "start": str(start) if start else None,
+                      "end": str(end) if end else None, "rejected": rejected,
+                      "note": (str(r.get("note") or "").strip()[:200] or None)})
+    old = list((p.details or {}).get("workers") or [])
+    details = dict(p.details or {})
+    details["workers"] = clean
+    p.details = details
+    given = sum(w["files"] for w in clean)
+    p.quantity_done = sum(w["files"] for w in clean if w["end"]) or None
+    p.quantity_rejected = sum(w["rejected"] for w in clean) or None
+    p.assigned_to = ", ".join(dict.fromkeys(w["name"] for w in clean))[:200] or None
+    starts = [w["start"] for w in clean if w["start"]]
+    if starts and p.started_on is None:
+        from datetime import date as _d
+
+        p.started_on = _d.fromisoformat(min(starts))
+    if clean and p.status == "pending":
+        p.status = "in_progress"
+    p.updated_at = utcnow()
+    summary = (f"{len(clean)} person(s), {given:,} files given, {p.quantity_done or 0:,} finished, "
+               f"{p.quantity_rejected or 0:,} rejected / damaged")
+    base._event(db, o, user, "order.process", ip=ip,
+                remarks=f"Pocket & clipping work list: {summary}",
+                details={"process": "pocklet_clipping", "workers": clean,
+                         "before": [{k: w.get(k) for k in ("name", "files", "end", "rejected")} for w in old]})
+    db.flush()
+    return p
 
 
 AWAITING_APPROVAL = "awaiting_approval"  # v2.66 (old orders only; v2.76 replaced it with the final copy steps)
@@ -245,7 +313,7 @@ def _start_production(db: Session, user: User, o: SalesOrder, *, notify: bool = 
     o.production_started_at = utcnow()
     existing = _by_key(processes(db, o))
     for seq, key in enumerate(PROCESSES, start=1):
-        if key in existing:
+        if key in existing or PROCESSES[key].get("hidden"):  # v2.80: hidden steps (paper) aren't created
             continue
         p = OrderProcess(order_id=o.id, process=key, seq=seq)
         # Steps the order doesn't need are marked "not required" (they can be reopened by the department).
@@ -339,15 +407,19 @@ def update_process(db: Session, user: User, o: SalesOrder, process: str, data: d
     merged = {f: values.get(f, getattr(p, f)) for f in ("vendor_name", "quantity_sent", "quantity_received",
                                                         "quantity_done", "quantity_rejected", "assigned_to")}
     # What each status needs before it can be saved.
+    # v2.80 (Boss, 19 Dec 2026): no quantities on printing / lamination / creasing / die cutting any more
     needs: dict[str, list[tuple[str, str]]] = {
         "vendor_assigned": [("vendor_name", "vendor")],
-        "sent": [("vendor_name", "vendor"), ("quantity_sent", "quantity sent")],
+        "sent": [("vendor_name", "vendor")],
         "in_progress": [("vendor_name", "vendor")] if spec["service"] else [("assigned_to", "person / team")],
-        "received": [("quantity_received", "quantity received")],
-        "completed": [("quantity_done", "quantity done")],
+        "received": [],
+        "completed": [],
         "arranged": [],
         "shortage": [],
     }
+    if process == "pocklet_clipping" and status == "completed" and not (p.details or {}).get("workers"):
+        raise ServiceError("Add who did the pocket & clipping (files given to each person) before completing.",
+                           field="status")
     for field, label in needs.get(status, []):
         if merged.get(field) in (None, ""):
             raise ServiceError(f"Enter the {label} for '{spec['statuses'][status]}'.", field=field)
@@ -389,6 +461,10 @@ def update_process(db: Session, user: User, o: SalesOrder, process: str, data: d
         auto["vendor_assigned"] = "sent_on"  # v2.32: "sent to vendor on" defaults to today when the vendor is assigned
     if status != p.status and auto.get(status) and values.get(auto[status]) is None and getattr(p, auto[status]) is None:
         values[auto[status]] = today
+    # v2.80: the "Completed date" is the only end date shown, so reaching the done status fills it too
+    if (process != "paper" and status != p.status and status == spec["done"] and values.get("completed_on") is None
+            and p.completed_on is None):
+        values["completed_on"] = today
 
     # v2.32: the sent-to-vendor date can be any past day, never in the future or before the order date
     if values.get("sent_on") is not None:

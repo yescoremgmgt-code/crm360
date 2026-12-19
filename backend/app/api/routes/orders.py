@@ -1092,6 +1092,20 @@ def update_process(order_id: int, process: str, payload: ProcessIn, request: Req
     return _production(db, user, o)
 
 
+class PocketWorkersIn(BaseModel):  # v2.80
+    workers: list[dict] = Field(default_factory=list, max_length=200)
+
+
+@router.post("/orders/{order_id}/pocket-workers", response_model=ProductionOverview)
+def pocket_workers(order_id: int, payload: PocketWorkersIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.80: who got how many files for pocket & clipping (names typed), with dates and rejected / damaged."""
+    o = svc.get_order(db, user, order_id)
+    prod.save_pocket_workers(db, user, o, payload.workers, ip=client_ip(request))
+    db.commit()
+    db.refresh(o)
+    return _production(db, user, o)
+
+
 @router.post("/orders/{order_id}/processes/{process}/skip", response_model=ProductionOverview)
 def skip_process(order_id: int, process: str, payload: ReasonIn, request: Request, user: CurrentUser, db: DbDep):
     o = svc.get_order(db, user, order_id)

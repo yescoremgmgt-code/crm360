@@ -71,12 +71,16 @@ export function ProductionPanel({ order, onOrder }: { order: Order; onOrder: (o:
               <Factory className="h-4 w-4 text-slate-400" aria-hidden /> Production
             </h2>
             <span className="text-sm text-slate-500">
-              {data.processes.filter((p) => p.finished).length} of {data.processes.length} steps finished
+              {data.processes.filter((p) => p.finished && p.process !== "paper").length} of {data.processes.filter((p) => p.process !== "paper").length} steps finished
+              {(() => {
+                const rej = Number(data.processes.find((p) => p.process === "pocklet_clipping")?.quantity_rejected ?? 0);
+                return rej > 0 ? <span className="ml-2 font-semibold text-red-700">· {rej.toLocaleString("en-IN")} rejected / damaged</span> : null;
+              })()}
               {data.completed_at && <> · completed {formatDateTime(data.completed_at)}</>}
             </span>
           </div>
           <ol className="space-y-3">
-            {data.processes.map((p, i) => (
+            {data.processes.filter((p) => p.process !== "paper").map((p, i) => ( // v2.80: paper step hidden
               <ProcessCard
                 key={p.process}
                 index={i + 1}
@@ -396,12 +400,9 @@ function PlateApproval({ order, onDone }: { order: Order; onDone: (o: Order) => 
 // ----------------------------------------------------------------------------- processes
 
 const QTY_FIELDS: Record<string, [keyof ProcessRow, string][]> = {
-  printing: [["quantity_done", "Printed quantity"]],
+  // v2.80 (Boss, 19 Dec 2026): no quantities on printing / lamination / creasing / die cutting;
+  // pocket & clipping quantities come from its work list (who got how many files)
   paper: [["quantity_received", "Received quantity"]],
-  lamination: [["quantity_sent", "Sent"], ["quantity_received", "Received back"]],
-  creasing: [["quantity_sent", "Sent"], ["quantity_done", "Creased"]],
-  die_cutting: [["quantity_sent", "Sent"], ["quantity_done", "Die cut"], ["quantity_received", "Material received"]],
-  pocklet_clipping: [["quantity_done", "Processed"], ["quantity_rejected", "Rejected / damaged"]],
 };
 const DATE_FIELDS: [keyof ProcessRow, string][] = [
   ["started_on", "Start date"],
@@ -448,6 +449,9 @@ function ProcessCard({ index, order, row, vendors, onSaved }: {
         </div>
       </div>
       <Summary row={row} />
+      {row.process === "pocklet_clipping" && !skipped && (
+        <PocketWorkers order={order} row={row} onSaved={onSaved} />
+      )}
       {open && row.can_update && !skipped && (
         <ProcessForm order={order} row={row} vendors={vendors} onSaved={(d) => {
           onSaved(d);
@@ -456,6 +460,108 @@ function ProcessCard({ index, order, row, vendors, onSaved }: {
       )}
       {(row.can_skip || (skipped && row.can_update)) && <SkipControls order={order} row={row} onSaved={onSaved} />}
     </li>
+  );
+}
+
+/** v2.80: pocket & clipping split among several people (names typed — they have no CRM login). */
+type Worker = { id?: string; name: string; files: number | string; start: string | null; end: string | null; rejected: number | string; note?: string | null };
+
+function PocketWorkers({ order, row, onSaved }: { order: Order; row: ProcessRow; onSaved: (d: ProductionOverview) => void }) {
+  const saved = ((row.details as unknown as { workers?: Worker[] }).workers ?? []);
+  const [edit, setEdit] = useState(false);
+  const [rows, setRows] = useState<Worker[]>(saved);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => { if (!edit) setRows(saved); }, [row.details, edit]); // eslint-disable-line react-hooks/exhaustive-deps
+  const list = edit ? rows : saved;
+  const qty = Number(order.quantity || 0);
+  const given = list.reduce((a, w) => a + (Number(w.files) || 0), 0);
+  const finished = list.filter((w) => w.end).reduce((a, w) => a + (Number(w.files) || 0), 0);
+  const rejected = list.reduce((a, w) => a + (Number(w.rejected) || 0), 0);
+  const names = Array.from(new Set(saved.map((w) => w.name)));
+  const set = (i: number, k: keyof Worker, v: string) => setRows((rs) => rs.map((w, j) => (j === i ? { ...w, [k]: v } : w)));
+
+  async function save() {
+    setBusy(true);
+    setErr(null);
+    try {
+      onSaved(await ordersService.pocketWorkers(order.id, rows.map((w) => ({
+        ...w, files: Number(w.files) || 0, rejected: Number(w.rejected) || 0, start: w.start || null, end: w.end || null,
+      }))));
+      setEdit(false);
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!list.length && !row.can_update) return null;
+  const inp = "w-full rounded border border-slate-300 px-1.5 py-1 text-sm";
+  return (
+    <div className="mt-2 rounded-lg border border-slate-200 bg-slate-50/60 p-3 pl-4 text-sm">
+      <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+        <span className="font-medium text-slate-800">Work list</span>
+        <span className="text-xs text-slate-600">Order {qty.toLocaleString("en-IN")} · given {given.toLocaleString("en-IN")}
+          {qty > 0 && <> · <b className={given > qty ? "text-red-700" : given < qty ? "text-amber-700" : "text-emerald-700"}>
+            {given > qty ? `${(given - qty).toLocaleString("en-IN")} over the order quantity` : `${(qty - given).toLocaleString("en-IN")} left to give`}</b></>}
+          {" "}· finished {finished.toLocaleString("en-IN")}
+          {rejected > 0 && <> · <b className="text-red-700">{rejected.toLocaleString("en-IN")} rejected / damaged</b></>}
+        </span>
+        {row.can_update && !edit && (
+          <Button variant="secondary" className="ml-auto !px-3 !py-1 text-xs" onClick={() => { setRows(saved); setEdit(true); }}>
+            {saved.length ? "Edit work list" : "Give files to people"}
+          </Button>
+        )}
+      </div>
+      {list.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <thead className="text-xs text-slate-500">
+              <tr><th className="py-1 pr-2">Name</th><th className="pr-2">Files given</th><th className="pr-2">Start date</th>
+                <th className="pr-2">End date</th><th className="pr-2">Rejected / damaged</th><th className="pr-2">Note</th>{edit && <th />}</tr>
+            </thead>
+            <tbody>
+              {list.map((w, i) => edit ? (
+                <tr key={w.id ?? `n${i}`}>
+                  <td className="py-1 pr-2"><input className={inp} list="pocket-names" value={w.name} onChange={(e) => set(i, "name", e.target.value)} maxLength={80} /></td>
+                  <td className="pr-2"><input className={inp} type="number" min={1} value={w.files} onChange={(e) => set(i, "files", e.target.value)} /></td>
+                  <td className="pr-2"><input className={inp} type="date" max={todayIso()} value={w.start ?? ""} onChange={(e) => set(i, "start", e.target.value)} /></td>
+                  <td className="pr-2"><input className={inp} type="date" max={todayIso()} value={w.end ?? ""} onChange={(e) => set(i, "end", e.target.value)} /></td>
+                  <td className="pr-2"><input className={inp} type="number" min={0} value={w.rejected} onChange={(e) => set(i, "rejected", e.target.value)} /></td>
+                  <td className="pr-2"><input className={inp} value={w.note ?? ""} onChange={(e) => set(i, "note", e.target.value)} maxLength={200} /></td>
+                  <td><button type="button" className="px-1 text-slate-400 hover:text-red-600" aria-label="Remove row"
+                    onClick={() => setRows((rs) => rs.filter((_, j) => j !== i))}>✕</button></td>
+                </tr>
+              ) : (
+                <tr key={w.id ?? `v${i}`} className="border-t border-slate-200">
+                  <td className="py-1 pr-2 font-medium text-slate-900">{w.name}</td>
+                  <td className="pr-2 tabular-nums">{Number(w.files).toLocaleString("en-IN")}</td>
+                  <td className="pr-2">{w.start ? formatDate(w.start) : "—"}</td>
+                  <td className="pr-2">{w.end ? formatDate(w.end) : <span className="text-amber-700">working</span>}</td>
+                  <td className={cx("pr-2 tabular-nums", Number(w.rejected) > 0 && "font-semibold text-red-700")}>{Number(w.rejected) || 0}</td>
+                  <td className="pr-2 text-slate-600">{w.note ?? ""}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      <datalist id="pocket-names">{names.map((n) => <option key={n} value={n} />)}</datalist>
+      {edit && (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <Button variant="secondary" className="!px-3 !py-1 text-xs"
+            onClick={() => setRows((rs) => [...rs, { name: "", files: qty > given ? qty - given : "", start: todayIso(), end: null, rejected: 0 }])}>
+            + Add person
+          </Button>
+          <span className="flex-1" />
+          <Button variant="secondary" disabled={busy} onClick={() => { setEdit(false); setErr(null); }}>Cancel</Button>
+          <Button loading={busy} onClick={() => void save()}>Save work list</Button>
+        </div>
+      )}
+      {err && <div className="mt-2"><Alert>{err}</Alert></div>}
+      <p className="mt-1 text-xs text-slate-500">When everyone has finished, use <b>Update</b> → status Completed with the final end date.</p>
+    </div>
   );
 }
 
@@ -543,13 +649,9 @@ function ProcessForm({ order, row, vendors, onSaved }: { order: Order; row: Proc
     }
   }
 
+  // v2.80 (Boss, 19 Dec 2026): every step shows only Start date + Completed date (paper is hidden, kept as it was)
   const showDates = DATE_FIELDS.filter(([k]) =>
-    k === "expected_on" ? !!row.service
-    // v2.32: every vendor step shows "Sent to vendor on" (paper comes from a supplier, so not there)
-    : k === "sent_on" && row.service && row.process !== "paper" ? true
-    : row.process === "pocklet_clipping" || row.process === "printing" ? k === "started_on" || k === "completed_on"
-      : row.process === "paper" ? k === "started_on" || k === "received_on"
-        : row.process === "creasing" ? k !== "received_on" : true,
+    row.process === "paper" ? k === "started_on" || k === "received_on" : k === "started_on" || k === "completed_on",
   );
 
   return (
@@ -591,7 +693,7 @@ function ProcessForm({ order, row, vendors, onSaved }: { order: Order; row: Proc
           <Field key={k} label={label} name={`${row.process}-${k}`} value={details[k] ?? ""} onChange={(e) => setDetails((p) => ({ ...p, [k]: e.target.value }))} maxLength={120} />
         ))}
         {showDates.map(([k, label]) => (
-          <Field key={k as string} label={label} name={`${row.process}-${k as string}`} type="date" value={dates[k as string]}
+          <Field key={k as string} label={row.process === "pocklet_clipping" && k === "completed_on" ? "Final end date" : label} name={`${row.process}-${k as string}`} type="date" value={dates[k as string]}
             max={k === "expected_on" ? undefined : todayIso()}
             hint={k === "sent_on" ? "Today by default. For an old job, choose the day it actually went to the vendor." : undefined}
             onChange={(e) => setDates((p) => ({ ...p, [k as string]: e.target.value }))} />

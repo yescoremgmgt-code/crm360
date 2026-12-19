@@ -586,6 +586,9 @@ export const ordersService = {
     api<ProductionOverview>(`/orders/${id}/processes/${process}`, { method: "POST", body }),
   skipProcess: (id: number, process: string, reason: string) =>
     api<ProductionOverview>(`/orders/${id}/processes/${process}/skip`, { method: "POST", body: { reason } }),
+  // v2.80: pocket & clipping work list
+  pocketWorkers: (id: number, workers: unknown[]) =>
+    api<ProductionOverview>(`/orders/${id}/pocket-workers`, { method: "POST", body: { workers } }),
   reopenProcess: (id: number, process: string) =>
     api<ProductionOverview>(`/orders/${id}/processes/${process}/reopen`, { method: "POST" }),
   fulfilment: (id: number) => api<FulfilmentOverview>(`/orders/${id}/fulfilment`),

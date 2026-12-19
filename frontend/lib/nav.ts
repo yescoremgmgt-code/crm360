@@ -109,7 +109,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "Order Pipeline", href: "/admin/orders/pipeline", icon: LayoutGrid },
   { label: "Vendors", href: "/admin/vendors", icon: Factory },
   { label: "Vendors Board", href: "/admin/boards/vendors", icon: Truck },
-  { label: "Paper Stock", href: "/admin/paper-stock", icon: Boxes }, // v2.33
+  // v2.80: Paper Stock hidden for now (page and logic kept): { label: "Paper Stock", href: "/admin/paper-stock", icon: Boxes },
   { label: "Expenses", href: "/admin/expenses", icon: Wallet }, // v2.38: Boss only
   { label: "Designers Board", href: "/admin/boards/designers", icon: Palette },
   { label: "Attendance record", href: "/admin/attendance", icon: CalendarCheck }, // v2.50
@@ -156,7 +156,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Team today", href: "/employee/team-today", icon: CalendarCheck, roles: ["management"] }, // v2.75
   { label: "Roles & responsibilities", href: "/employee/responsibilities", icon: ScrollText, roles: ["management"] }, // v2.68
   { label: "Vendors Board", href: "/employee/boards/vendors", icon: Truck, roles: ["management"] },
-  { label: "Paper Stock", href: "/employee/paper-stock", icon: Boxes, roles: ["paper"] }, // v2.33
+  // v2.80: hidden for now: { label: "Paper Stock", href: "/employee/paper-stock", icon: Boxes, roles: ["paper"] },
   { label: "Designers Board", href: "/employee/boards/designers", icon: Palette, roles: ["management", "designer_incharge"] },
   { label: "Ready to send plate", href: "/employee/plate-ready", icon: Send, roles: ["designer_incharge"] }, // v2.76
   { label: "My Board", href: "/employee/boards/my-design", icon: Palette, roles: ["designer"] }, // v2.55: own jobs

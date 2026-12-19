@@ -1,8 +1,8 @@
 "use client";
 
-import { KeyRound, Loader2, LogOut, Menu, SlidersHorizontal, X } from "lucide-react";
+import { KeyRound, Loader2, LogOut, Menu, Search, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/components/AuthProvider";
@@ -88,9 +88,40 @@ function SidebarNav({ items, all, prefs, onNavigate }: {
     return () => clearTimeout(t);
   }, [pending]);
 
+  // v2.80: menu search — filters what this person may open (hidden-by-choice items included)
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  const needle = q.trim().toLowerCase();
+  const shown = needle
+    ? all.filter((i) => i.label.toLowerCase().includes(needle) || i.href.toLowerCase().includes(needle.replace(/\s+/g, "-")))
+        .sort((a, b) => Number(!a.label.toLowerCase().startsWith(needle)) - Number(!b.label.toLowerCase().startsWith(needle)))
+    : items;
+
   return (
     <nav className="flex flex-1 flex-col gap-0.5 overflow-y-auto px-3 pb-4">
-      {items.map((item) => {
+      <div className="relative mb-2">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-navy-300" aria-hidden />
+        <input
+          type="search"
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setQ("");
+            if (e.key === "Enter" && shown[0]) {
+              e.preventDefault();
+              const href = shown[0].href;
+              setQ("");
+              if (pathname === href) onNavigate?.();
+              else { setPending(href); router.push(href); }
+            }
+          }}
+          placeholder="Search menu…"
+          aria-label="Search the menu"
+          className="w-full rounded-lg border border-white/10 bg-white/5 py-1.5 pl-8 pr-2 text-sm text-white placeholder:text-navy-300 focus:border-white/30 focus:outline-none"
+        />
+      </div>
+      {needle && shown.length === 0 && <p className="px-3 py-2 text-xs text-navy-300">Nothing in the menu matches “{q.trim()}”.</p>}
+      {shown.map((item) => {
         const Icon = item.icon;
         const isActive = active?.href === item.href;
         return (
@@ -99,6 +130,7 @@ function SidebarNav({ items, all, prefs, onNavigate }: {
             href={item.href}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return; // opening in a new tab
+              setQ("");
               if (isActive && pathname === item.href) onNavigate?.();
               else setPending(item.href);
             }}
