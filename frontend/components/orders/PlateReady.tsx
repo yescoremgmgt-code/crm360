@@ -25,7 +25,12 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
   const [done, setDone] = useState<string | null>(null);
 
   const load = useCallback(() => {
-    ordersService.plateReady().then(setJobs).catch((e) => setErr(errorMessage(e)));
+    ordersService.plateReady().then((js) => {
+      setJobs(js);
+      // v2.78: opened from an order's "Send plate by e-mail" — tick that job
+      const want = Number(new URLSearchParams(window.location.search).get("order"));
+      if (want && js.some((j) => j.id === want)) setTicked((t) => (t.includes(want) ? t : [...t, want]));
+    }).catch((e) => setErr(errorMessage(e)));
   }, []);
   useEffect(() => {
     load();

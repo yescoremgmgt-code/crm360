@@ -230,6 +230,7 @@ class OrderPermissions(BaseModel):
     change_salesperson: bool = False  # v2.22
     plate_approve: bool = False  # v2.66
     final_copy_upload: bool = False  # v2.76: the designer uploads the final copy
+    plate_email: bool = False  # v2.78: send the plate by e-mail (Designer In-charge)
     plate: bool = False
     download_design: bool = False
     pdf: bool = False  # v2.13

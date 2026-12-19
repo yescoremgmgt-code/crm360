@@ -33,7 +33,7 @@ def ready_orders(db: Session, user: User) -> list[SalesOrder]:
         raise ForbiddenError("Only the Designer In-charge sends plates.")
     return list(db.scalars(
         select(SalesOrder).options(selectinload(SalesOrder.items))
-        .where(SalesOrder.stage == "plate", SalesOrder.stage_status.in_((prod.READY_TO_SEND, "pending")),
+        .where(SalesOrder.stage == "plate", SalesOrder.stage_status.in_((prod.READY_TO_SEND, "pending", "in_process")),
                SalesOrder.inactive_at.is_(None))
         .order_by(SalesOrder.updated_at.asc())))
 
@@ -92,7 +92,7 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
                                           .where(SalesOrder.id.in_(ids)))}
     for oid in ids:
         o = orders.get(oid)
-        if o is None or o.stage != "plate" or o.stage_status not in (prod.READY_TO_SEND, "pending"):
+        if o is None or o.stage != "plate" or o.stage_status not in (prod.READY_TO_SEND, "pending", "in_process"):
             raise ServiceError(f"Order {o.order_code if o else oid} isn't ready to send any more. Refresh the list.")
         if not files.get(oid):
             raise ServiceError(f"Attach the CDR file for {o.order_code}.")
@@ -165,7 +165,7 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
     for i in ids:
         o = orders[i]
         names = [n for n, _ in saved[i]]
-        prod.set_plate(db, user, o, status="sent", vendor_id=vendor.id, vendor_sent_on=on, ip=ip,
+        prod.set_plate(db, user, o, status="sent", vendor_id=vendor.id, vendor_sent_on=on, ip=ip, via_email=True,
                        remarks=f"Emailed to {vendor.name} ({vendor.email.strip()}): {', '.join(names)}"
                                f" · printer: {printer.name}" + (f" · {note_t}" if note_t else ""))
         pr = prod._by_key(prod.processes(db, o)).get("printing")  # v2.77: the printer is filled in for printing

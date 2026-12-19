@@ -1,6 +1,8 @@
 "use client";
 
-import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw } from "lucide-react";
+import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw, Send } from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from "react";
 
 import { ProtectedDesign } from "@/components/orders/DesignViewer";
@@ -108,6 +110,7 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
   const [remarks, setRemarks] = useState("");
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const base = (usePathname() ?? "").startsWith("/admin") ? "/admin" : "/employee"; // v2.78
   const current = data.plate.status ?? "pending";
   const idx = data.plate_statuses.findIndex((s) => s.key === current);
 
@@ -171,11 +174,22 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
       {order.stage === "plate" && ["awaiting_approval", "final_copy_review"].includes(order.stage_status) && !order.can.plate_approve && (
         <p className="text-sm text-amber-700">Waiting for Lallan Sir&apos;s approval of the final copy. After that the Designer In-charge sends the plate.</p>
       )}
-      {order.stage === "plate" && order.stage_status === "ready_to_send" && (
+      {order.stage === "plate" && order.stage_status === "ready_to_send" && !order.can.plate_email && (
         <p className="mb-2 text-sm text-emerald-700">Final copy approved — in the Designer In-charge&apos;s &quot;Ready to send plate&quot; list.</p>
+      )}
+      {/* v2.78: plates go out by e-mail; the manual form below is only for the Boss and Lallan Sir */}
+      {order.can.plate_email && (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
+          <span className="text-sm text-emerald-900">Final copy approved — send the CDR to the plate vendor by e-mail.</span>
+          <Link href={`${base}/plate-ready?order=${order.id}`}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-navy-700 px-3 py-2 text-sm font-medium text-white hover:bg-navy-800">
+            <Send className="h-4 w-4" aria-hidden /> Send plate by e-mail
+          </Link>
+        </div>
       )}
       {order.can.plate && (
         <div className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <p className="text-xs text-slate-500">Manual update (Boss / Lallan Sir only — for exceptions). Normally the plate goes by e-mail.</p>
           {vendors.length > 0 && (
             <SelectField
               label="Plate vendor (optional)"
@@ -202,7 +216,8 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
           </div>
         </div>
       )}
-      {!order.can.plate && order.stage === "plate" && order.stage_status !== "awaiting_approval" && (
+      {!order.can.plate && !order.can.plate_email && order.stage === "plate"
+        && !["awaiting_approval", "final_copy_needed", "final_copy_review", "ready_to_send"].includes(order.stage_status) && (
         <p className="text-sm text-slate-500">Approved — waiting for the Designer In-charge to send the plate. Printing opens after that.</p>
       )}
     </Card>

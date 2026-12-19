@@ -133,6 +133,7 @@ export interface OrderPermissions {
   plate: boolean;
   plate_approve?: boolean; // v2.66: Lallan Sir / Boss
   final_copy_upload?: boolean; // v2.76: the designer uploads the final copy
+  plate_email?: boolean; // v2.78: send the plate by e-mail (Designer In-charge)
   download_design?: boolean;
   pdf?: boolean;
   make_bill?: boolean;

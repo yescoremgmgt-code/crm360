@@ -143,7 +143,10 @@ def production_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
     awaiting = o.stage == "plate" and o.stage_status in PRE_PLATE
     return {
         # v2.66: after Lallan Sir's approval the Designer In-charge sends the plate (the Boss too)
-        "plate": base.is_design_incharge(user) and o.stage == "plate" and not awaiting,
+        # v2.78: plates go out by e-mail from "Ready to send plate"; the manual form is kept only for the
+        # Boss and Lallan Sir (exceptions)
+        "plate": (base.is_admin(user) or plate_approver(user)) and o.stage == "plate" and not awaiting,
+        "plate_email": base.is_design_incharge(user) and o.stage == "plate" and o.stage_status in (READY_TO_SEND, "pending", "in_process"),
         # v2.76: approve the final copy (once uploaded); old orders still "awaiting_approval" are approved as before
         "plate_approve": plate_approver(user) and o.stage == "plate" and o.stage_status in (AWAITING_APPROVAL, FINAL_REVIEW),
         "final_copy_upload": final_copy_uploader(user, o) and o.stage == "plate" and o.stage_status in (FINAL_NEEDED, FINAL_REVIEW),
@@ -177,11 +180,14 @@ def blocked_by(rows: dict[str, OrderProcess], process: str) -> str | None:
 # ----------------------------------------------------------------------------- stage 6: plate
 
 def set_plate(db: Session, user: User, o: SalesOrder, *, status: str, vendor_id: int | None,
-              remarks: str | None, ip: str | None, vendor_sent_on: date | None = None) -> SalesOrder:
-    if not production_permissions(user, o)["plate"]:
+              remarks: str | None, ip: str | None, vendor_sent_on: date | None = None,
+              via_email: bool = False) -> SalesOrder:
+    perms = production_permissions(user, o)
+    if not (perms["plate"] or (via_email and perms["plate_email"])):
         if o.stage == "plate" and o.stage_status in PRE_PLATE:
             raise ForbiddenError("This order's final copy isn't approved by Lallan Sir yet.")
-        raise ForbiddenError("Only the Designer In-charge can update the plate, after Lallan Sir has approved the order.")
+        raise ForbiddenError("Send the plate by e-mail from 'Ready to send plate'. Only the Boss and Lallan Sir can "
+                             "mark it by hand.")
     if status not in PLATE_STATUSES:
         raise ServiceError("Unknown plate status.", field="status")
     if status != "pending":
