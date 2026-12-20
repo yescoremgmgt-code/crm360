@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw, Send } from "lucide-react";
+import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw, Send, ZoomIn } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState, type ClipboardEvent, type Dispatch, type SetStateAction } from "react";
@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState, type ClipboardEvent, type Dispatch, t
 import { ProtectedDesign } from "@/components/orders/DesignViewer";
 import { Alert, Badge, Button, Card, cx, Field, SelectField, TextAreaField } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
+import { Lightbox } from "@/components/Lightbox";
 import { formatDateTime } from "@/lib/format";
 import { formatDate } from "@/lib/taskMeta";
 import { fmtQty, paperStockService, type PaperType } from "@/services/paperStock";
@@ -317,6 +318,8 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
     ordersService.files(order.id).then((l) => setFiles(l.filter((f) => f.category === "final_copy"))).catch(() => undefined);
   }, [order.id, order.stage_status]);
   const canUpload = !!order.can.final_copy_upload;
+  const [view, setView] = useState<number | null>(null);
+  const images = files.filter((f) => f.content_type.startsWith("image/"));
   async function upload() {
     if (!picked.length) { setErr("Paste or choose the final copy image(s)."); return; }
     setBusy(true);
@@ -338,16 +341,38 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
       </p>
       {files.length > 0 && (
         <div className="flex flex-wrap gap-2">
-          {files.map((f) => (
+          {files.map((f) => f.content_type.startsWith("image/") ? (
+            // v2.82: opens in the zoom lightbox (Approve / Send back inside for Lallan Sir)
+            <button key={f.id} type="button" onClick={() => setView(images.findIndex((x) => x.id === f.id))} title={`${f.original_filename} — click to open and zoom`}
+              className="group relative block cursor-zoom-in overflow-hidden rounded-md bg-white ring-1 ring-indigo-200 hover:ring-2 hover:ring-indigo-400">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={ordersService.fileViewUrl(f.id)} alt={f.original_filename} className="h-28 w-auto max-w-[220px] object-contain" />
+              <span className="pointer-events-none absolute right-1 top-1 inline-flex items-center gap-0.5 rounded bg-black/55 px-1 py-0.5 text-[10px] text-white">
+                <ZoomIn className="h-3 w-3" aria-hidden /> Zoom
+              </span>
+            </button>
+          ) : (
             <a key={f.id} href={ordersService.fileUrl(f.id)} target="_blank" rel="noreferrer" title={f.original_filename}
               className="block overflow-hidden rounded-md bg-white ring-1 ring-indigo-200">
-              {f.content_type.startsWith("image/")
-                // eslint-disable-next-line @next/next/no-img-element
-                ? <img src={ordersService.fileUrl(f.id)} alt={f.original_filename} className="h-28 w-auto max-w-[220px] object-contain" />
-                : <span className="block px-3 py-4 text-xs text-slate-700">{f.original_filename}</span>}
+              <span className="block px-3 py-4 text-xs text-slate-700">{f.original_filename}</span>
             </a>
           ))}
         </div>
+      )}
+      {view !== null && images.length > 0 && (
+        <Lightbox
+          items={images.map((f) => ({ url: ordersService.fileViewUrl(f.id), name: f.original_filename, content_type: f.content_type }))}
+          start={view}
+          title={`Final copy — ${order.order_code}`}
+          downloadUrl={(it) => {
+            const f = images.find((x) => ordersService.fileViewUrl(x.id) === it.url);
+            return f ? ordersService.fileUrl(f.id) : null;
+          }}
+          onClose={() => setView(null)}
+          footer={order.can.plate_approve && order.stage_status === "final_copy_review"
+            ? <FinalCopyDecision order={order} onDone={(o) => { setView(null); onDone(o); }} />
+            : undefined}
+        />
       )}
       {canUpload && (
         <div className="space-y-2">
@@ -360,6 +385,40 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
           </Button>
         </div>
       )}
+    </div>
+  );
+}
+
+/** v2.82: Approve / Send back for Lallan Sir, inside the zoom lightbox. */
+function FinalCopyDecision({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const act = async (kind: "approve" | "back") => {
+    if (kind === "back" && text.trim().length < 5) { setErr("Write why it is going back (at least 5 letters)."); return; }
+    setBusy(kind);
+    setErr(null);
+    try {
+      onDone(kind === "approve" ? await ordersService.plateApprove(order.id, text.trim()) : await ordersService.plateSendBack(order.id, text.trim()));
+    } catch (e) {
+      setErr(errorMessage(e));
+      setBusy("");
+    }
+  };
+  return (
+    <div className="mx-auto flex max-w-4xl flex-wrap items-center gap-2">
+      <input value={text} onChange={(e) => setText(e.target.value)} maxLength={2000}
+        placeholder="Remarks — needed only to send back (what to correct)"
+        className="min-w-[220px] flex-1 rounded-lg border border-white/20 bg-white/10 px-3 py-2 text-sm text-white placeholder:text-white/50 focus:border-white/50 focus:outline-none" />
+      <button type="button" disabled={!!busy} onClick={() => void act("back")}
+        className="rounded-lg bg-white/15 px-4 py-2 text-sm font-medium text-white hover:bg-white/25 disabled:opacity-50">
+        {busy === "back" ? "Sending back…" : "Send back to designer"}
+      </button>
+      <button type="button" disabled={!!busy} onClick={() => void act("approve")}
+        className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50">
+        {busy === "approve" ? "Approving…" : "Approve final copy"}
+      </button>
+      {err && <p className="w-full text-sm text-red-300">{err}</p>}
     </div>
   );
 }

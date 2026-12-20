@@ -1,10 +1,13 @@
 "use client";
 
-import { Eye, FileText, ImageOff } from "lucide-react";
+import { Eye, FileText, ImageOff, X, ZoomIn } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as RMouseEvent, type ReactNode, type SyntheticEvent } from "react";
 
+import { createPortal } from "react-dom";
+
 import { useAuth } from "@/components/AuthProvider";
-import { cx, Modal, Spinner } from "@/components/ui";
+import { cx, Spinner } from "@/components/ui";
+import { ZoomPan } from "@/components/ZoomPan";
 import { previewUrl } from "@/services/boards";
 
 /**
@@ -19,6 +22,9 @@ export function ProtectedDesign({
   orderCode,
   isPdf = false,
   maxHeight = 520,
+  maxWidth,
+  hiRes = false,
+  clickToZoom = true,
   className,
 }: {
   orderId: number;
@@ -27,9 +33,13 @@ export function ProtectedDesign({
   orderCode: string;
   isPdf?: boolean;
   maxHeight?: number;
+  maxWidth?: number; // v2.82: the lightbox gives its own width
+  hiRes?: boolean; // v2.82: draw at the picture's own resolution so zooming stays sharp
+  clickToZoom?: boolean; // v2.82: a click opens the zoom lightbox
   className?: string;
 }) {
   const { user } = useAuth();
+  const [zoom, setZoom] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [state, setState] = useState<"loading" | "ready" | "error" | "pdf">("loading");
@@ -60,14 +70,17 @@ export function ProtectedDesign({
           img.src = url!;
         });
         if (cancelled || !canvas.current || !wrap.current) return;
-        const width = Math.max(wrap.current.clientWidth, 200);
+        const width = maxWidth ?? Math.max(wrap.current.clientWidth, 200);
         const scale = Math.min(width / img.naturalWidth, maxHeight / img.naturalHeight, 1);
-        const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const w = Math.round(img.naturalWidth * scale);
         const h = Math.round(img.naturalHeight * scale);
+        const base = Math.min(window.devicePixelRatio || 1, 2);
+        // v2.82: in the zoom lightbox the canvas holds the full picture (up to 6000 px) so small text stays readable
+        const dpr = hiRes ? Math.max(base, Math.min(img.naturalWidth / w, 6000 / Math.max(w, h))) : base;
         const c = canvas.current;
-        c.width = w * dpr;
-        c.height = h * dpr;
+        c.width = Math.round(w * dpr);
+        c.height = Math.round(h * dpr);
+        c.dataset.naturalWidth = String(img.naturalWidth);
         c.style.width = `${w}px`;
         c.style.height = `${h}px`;
         const ctx = c.getContext("2d")!;
@@ -105,7 +118,7 @@ export function ProtectedDesign({
     return () => {
       cancelled = true;
     };
-  }, [orderId, versionId, fileId, orderCode, isPdf, maxHeight, user?.full_name]);
+  }, [orderId, versionId, fileId, orderCode, isPdf, maxHeight, maxWidth, hiRes, user?.full_name]);
 
   const block = (e: SyntheticEvent) => e.preventDefault();
 
@@ -125,12 +138,27 @@ export function ProtectedDesign({
   return (
     <div
       ref={wrap}
-      className={cx("relative flex min-h-[120px] select-none items-center justify-center overflow-hidden rounded-lg border border-slate-200 bg-slate-50", className)}
+      className={cx("group relative flex min-h-[120px] select-none items-center justify-center overflow-hidden rounded-lg",
+        !hiRes && "border border-slate-200 bg-slate-50", clickToZoom && state === "ready" && "cursor-zoom-in", className)}
       style={{ WebkitTouchCallout: "none", WebkitUserSelect: "none" } as CSSProperties}
       onContextMenu={block}
       onDragStart={block}
+      onClick={clickToZoom && state === "ready" ? () => setZoom(true) : undefined}
+      title={clickToZoom && state === "ready" ? "Click to open and zoom" : undefined}
     >
-      <canvas ref={canvas} className={cx("block max-w-full", state !== "ready" && "hidden")} onContextMenu={block} />
+      <canvas ref={canvas} className={cx("block", !hiRes && "max-w-full", state !== "ready" && "hidden")} onContextMenu={block} />
+      {clickToZoom && state === "ready" && (
+        <span className="pointer-events-none absolute right-2 top-2 inline-flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[11px] text-white opacity-80 group-hover:opacity-100">
+          <ZoomIn className="h-3 w-3" aria-hidden /> Zoom
+        </span>
+      )}
+      {zoom && createPortal(
+        // React events still bubble out of a portal: stop them so a click here doesn't reopen it
+        <div onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
+          <DesignLightbox open onClose={() => setZoom(false)} orderId={orderId} versionId={versionId} fileId={fileId} orderCode={orderCode} />
+        </div>,
+        document.body,
+      )}
       {state === "loading" && <Spinner label="Loading design…" />}
       {state === "error" && (
         <p className="flex items-center gap-2 p-4 text-sm text-slate-500">
@@ -163,11 +191,37 @@ export function DesignLightbox({
   title?: string;
   footer?: ReactNode;
 }) {
+  // v2.82 (Boss, 20 Dec 2026): full screen with zoom & pan; still view-only and watermarked
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", h);
+    return () => window.removeEventListener("keydown", h);
+  }, [open, onClose]);
+  if (!open) return null;
   return (
-    <Modal open={open} onClose={onClose} title={title ?? `Design — ${orderCode}`} size="lg" footer={footer}>
-      {open && <ProtectedDesign orderId={orderId} versionId={versionId} fileId={fileId} orderCode={orderCode} isPdf={isPdf} maxHeight={640} />}
-      <p className="mt-2 text-xs text-slate-500">View only. The design can&apos;t be downloaded from here.</p>
-    </Modal>
+    <div className="fixed inset-0 z-[100] flex flex-col bg-black/90" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="flex items-center gap-3 px-4 py-3 text-sm text-white" onClick={(e) => e.stopPropagation()}>
+        <span className="min-w-0 flex-1 truncate">{title ?? `Design — ${orderCode}`} <span className="text-white/50">· view only</span></span>
+        <button type="button" onClick={onClose} className="rounded p-1.5 hover:bg-white/10" aria-label="Close"><X className="h-5 w-5" /></button>
+      </div>
+      <div className="relative min-h-0 flex-1 px-3 pb-3" onClick={(e) => e.stopPropagation()}>
+        {isPdf ? (
+          <div className="mx-auto max-w-lg"><ProtectedDesign orderId={orderId} versionId={versionId} fileId={fileId} orderCode={orderCode} isPdf clickToZoom={false} /></div>
+        ) : (
+          <ZoomPan resetKey={`${versionId}-${fileId}`}>
+            {(box) => (
+              <ProtectedDesign orderId={orderId} versionId={versionId} fileId={fileId} orderCode={orderCode}
+                maxHeight={box.h} maxWidth={box.w} hiRes clickToZoom={false} className="!min-h-0 !overflow-visible" />
+            )}
+          </ZoomPan>
+        )}
+      </div>
+      {footer && <div className="border-t border-white/10 bg-black/60 px-4 py-3" onClick={(e) => e.stopPropagation()}>{footer}</div>}
+    </div>
   );
 }
 
@@ -229,7 +283,7 @@ export function HoverDesign({
       )}
       {hover && pos && versionId && (
         <div className="pointer-events-none fixed z-40 rounded-xl border border-slate-200 bg-white p-2 shadow-xl" style={{ ...pos, width: W }}>
-          <ProtectedDesign orderId={orderId} versionId={versionId} orderCode={orderCode} maxHeight={260} />
+          <ProtectedDesign orderId={orderId} versionId={versionId} orderCode={orderCode} maxHeight={260} clickToZoom={false} />
           <div className="mt-1 text-center text-[11px] text-slate-500">{orderCode} · click for full order details</div>
         </div>
       )}

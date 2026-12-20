@@ -91,7 +91,7 @@ function ReviewCard({ c, base, onDone }: { c: DesignReviewCard; base: string; on
     <div className="flex flex-col rounded-xl border border-slate-200 bg-white p-3">
       <button type="button" onClick={() => c.previewable && setBig(true)} className="block w-full text-left" aria-label={`Open design for ${c.order_code}`}>
         {c.version_id ? (
-          <ProtectedDesign orderId={c.order_id} versionId={c.version_id} orderCode={c.order_code} isPdf={c.is_pdf} maxHeight={240} />
+          <ProtectedDesign orderId={c.order_id} versionId={c.version_id} orderCode={c.order_code} isPdf={c.is_pdf} maxHeight={240} clickToZoom={false} />
         ) : (
           <div className="rounded-lg border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">No design file found</div>
         )}

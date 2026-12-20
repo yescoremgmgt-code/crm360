@@ -3,6 +3,7 @@
 import { Download, X } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { ZoomPan } from "@/components/ZoomPan";
 import { ordersService } from "@/services/orders";
 
 /** v2.34.1: a payment proof (photo or PDF) shown over the page. Click outside, ✕ or Esc to close. */
@@ -31,8 +32,15 @@ export function ProofLightbox({ fileId, name, type, onClose }: {
         {isPdf ? (
           <iframe src={url} title={name ?? "Payment proof"} className="h-full w-full max-w-4xl rounded-lg bg-white" onClick={(e) => e.stopPropagation()} />
         ) : (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img src={url} alt={name ?? "Payment proof"} className="max-h-full max-w-full rounded-lg object-contain shadow-2xl" onClick={(e) => e.stopPropagation()} />
+          <div className="h-full w-full" onClick={(e) => e.stopPropagation()}>
+            <ZoomPan>
+              {(box) => (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={url} alt={name ?? "Payment proof"} draggable={false} className="block rounded-lg object-contain shadow-2xl"
+                  style={{ maxWidth: box.w, maxHeight: box.h }} />
+              )}
+            </ZoomPan>
+          </div>
         )}
       </div>
     </div>
