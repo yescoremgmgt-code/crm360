@@ -669,6 +669,7 @@ class OrderFilters:
     end: date | None = None
     payment_due: bool = False  # v2.37: credit orders not fully paid yet
     hide_inactive: bool = False  # v2.53: leave out orders that are inactive in design (Active tabs)
+    order_type: str | None = None  # v2.81: "printing" (regular) | "digital"; None = all
 
 
 def _visible(stmt, user: User):
@@ -756,6 +757,10 @@ def filtered(user: User, f: OrderFilters):
         stmt = stmt.where(SalesOrder.is_old.is_(False))
     if f.stage:
         stmt = stmt.where(SalesOrder.stage == f.stage)
+    else:  # v2.81 (Boss, 20 Dec 2026): cancelled orders only show when the Cancelled stage is chosen
+        stmt = stmt.where(SalesOrder.stage != "cancelled")
+    if f.order_type in ("printing", "digital"):
+        stmt = stmt.where(SalesOrder.order_type == f.order_type)
     if f.status:
         stmt = stmt.where(SalesOrder.stage_status == f.status)
     if f.salesperson_id:
@@ -837,7 +842,7 @@ def counts(db: Session, user: User) -> dict:
         "inactive": sum(1 for r in rows if r[5] is not None and r[0] in ("design", "designing")),
         "design_done": sum(1 for r in rows if r[0] in DESIGN_DONE_STAGES
                            and (is_admin(user) or has_role(user, "management") or r[3] == user.id)),
-        "all": len(rows),
+        "all": sum(1 for r in rows if r[0] != "cancelled"),  # v2.81: cancelled left out
         "review": sum(1 for r in rows if r[0] == "management"),
         "modify_requests": sum(1 for r in rows if r[4] == "pending"),  # v2.48.2
         "returned": sum(1 for r in rows if r[0] == "sales" and r[1] == "returned" and r[2] == user.id),

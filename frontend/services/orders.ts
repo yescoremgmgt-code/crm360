@@ -481,6 +481,7 @@ export interface OrderQuery {
   start?: string;
   end?: string;
   payment_due?: boolean; // v2.37: credit orders not fully paid
+  order_type?: "printing" | "digital"; // v2.81
   page?: number;
   page_size?: number;
 }

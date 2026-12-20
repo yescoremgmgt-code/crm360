@@ -33,7 +33,7 @@ OPEN_EXCLUDED = ("sales", "completed", "cancelled")
 PIPELINE = ("management", "design", "designing", "sales_review", "plate", "production", "packaging", "dispatch")
 ON_THE_WAY = ("dispatched", "in_transit")
 CARDS = {
-    "month": "Total orders this month",
+    "month": "Total orders in the period",
     "advance": "Advance only",
     "second": "50% payment stage",
     "printing": "In printing",
@@ -86,10 +86,34 @@ def _row(o: SalesOrder, stage_pay: str, received: Decimal) -> dict:
             "order_date": (o.old_order_date or local_date(o.created_at)).isoformat()}
 
 
-def dashboard(db: Session, user: User, *, month: str | None = None, include_old: bool = False) -> dict:
+def _period(month: str | None, start: date | None, end: date | None) -> tuple[date, date]:
+    """v2.81: any date range (Today, Yesterday, This / Last month, custom); a month still works."""
+    if start is None and end is None:
+        return _month(month)
+    start = start or end
+    end = end or start
+    if end < start:
+        raise ServiceError("The 'to' date is before the 'from' date.", field="end")
+    if (end - start).days > 1100:
+        raise ServiceError("Choose a period of 3 years or less.", field="start")
+    return start, end
+
+
+def _period_label(start: date, end: date) -> str:
+    if start == end:
+        return start.strftime("%-d %B %Y")
+    if start.day == 1 and end.day == monthrange(end.year, end.month)[1] and (start.year, start.month) == (end.year, end.month):
+        return start.strftime("%B %Y")
+    if start.year == end.year:
+        return f"{start.strftime('%-d %b')} – {end.strftime('%-d %b %Y')}"
+    return f"{start.strftime('%-d %b %Y')} – {end.strftime('%-d %b %Y')}"
+
+
+def dashboard(db: Session, user: User, *, month: str | None = None, include_old: bool = False,
+              start: date | None = None, end: date | None = None) -> dict:
     if not base.is_admin(user):
         raise ForbiddenError("Only the Boss can see the analytics dashboard.")
-    start, end = _month(month)
+    start, end = _period(month, start, end)
     q = select(SalesOrder).options(selectinload(SalesOrder.salesperson), selectinload(SalesOrder.designer),
                                    selectinload(SalesOrder.items).selectinload(OrderItem.design)).where(SalesOrder.submitted_at.is_not(None)
                                                                                  | SalesOrder.is_old.is_(True))
@@ -154,8 +178,8 @@ def dashboard(db: Session, user: User, *, month: str | None = None, include_old:
             done = o.completed_at or o.delivered_at
             if done is not None and start <= local_date(done) <= end:
                 cards["delivered"].append(row)
-        if o.stage == "sales":
-            continue  # returned to sales for correction: not counted as received this month
+        if o.stage == "sales" and o.stage_status == "draft":
+            continue  # v2.81 (Boss, 20 Dec 2026): a returned order still counts until it is cancelled; drafts don't
         if in_month(o):
             cards["month"].append(row)
             total = Decimal(str(o.amount_total)) if o.amount_total is not None else ZERO
@@ -201,7 +225,8 @@ def dashboard(db: Session, user: User, *, month: str | None = None, include_old:
     for r in cards.values():
         r.sort(key=lambda x: x["order_date"], reverse=True)
     return {
-        "month": start.strftime("%Y-%m"), "month_label": start.strftime("%B %Y"), "include_old": include_old,
+        "month": start.strftime("%Y-%m"), "month_label": _period_label(start, end),
+        "start": start.isoformat(), "end": end.isoformat(), "include_old": include_old,
         "cards": [{"key": k, "label": v, "count": len(cards[k]), "orders": cards[k][:300]} for k, v in CARDS.items()],
         "pipeline": [{"stage": s, "label": base.STAGES.get(s, s), "count": pipeline[s]} for s in PIPELINE],
         "payment_mix": [{"key": k, "count": v["count"], "value": str(v["value"]), "received": str(v["received"])}

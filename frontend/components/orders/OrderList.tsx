@@ -22,6 +22,7 @@ export function OrderList({ base }: { base: "/admin/orders" | "/employee/orders"
   const [q, setQ] = useState("");
   const [stage, setStage] = useState("");
   const [old, setOld] = useState<"" | "only" | "exclude">("");
+  const [otype, setOtype] = useState<"" | "printing" | "digital">(""); // v2.81
   // v2.12.1: date + salesperson filters
   const [preset, setPreset] = useState<DatePreset>("all");
   const [dateField, setDateField] = useState<"order" | "delivery">("order");
@@ -88,6 +89,7 @@ export function OrderList({ base }: { base: "/admin/orders" | "/employee/orders"
     ordersService
       .list({
         ...active.query, q: q.trim() || undefined, stage: stage || active.query.stage || undefined, old: old || undefined,
+        order_type: otype || undefined,
         salesperson_id: sp ? Number(sp) : active.query.salesperson_id,
         date_field: range.start || range.end ? dateField : undefined,
         start: range.start || undefined, end: range.end || undefined, page,
@@ -95,7 +97,7 @@ export function OrderList({ base }: { base: "/admin/orders" | "/employee/orders"
       .then(setData)
       .catch((e) => setError(errorMessage(e)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active.key, q, stage, old, sp, dateField, range.start, range.end, page, meta?.is_management]);
+  }, [active.key, q, stage, old, otype, sp, dateField, range.start, range.end, page, meta?.is_management]);
 
   useEffect(() => {
     const t = setTimeout(load, q ? 300 : 0);
@@ -186,8 +188,21 @@ export function OrderList({ base }: { base: "/admin/orders" | "/employee/orders"
             className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
             aria-label="Filter by stage"
           >
-            <option value="">All stages</option>
+            <option value="">All stages (cancelled hidden)</option>
             {meta && Object.entries(meta.stages).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
+          <select
+            value={otype}
+            onChange={(e) => {
+              setOtype(e.target.value as "" | "printing" | "digital");
+              setPage(1);
+            }}
+            className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+            aria-label="Regular or Digital Marketing orders"
+          >
+            <option value="">All orders</option>
+            <option value="printing">Regular orders</option>
+            <option value="digital">Digital Marketing</option>
           </select>
           <select
             value={old}

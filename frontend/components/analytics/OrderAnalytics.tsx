@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { Alert, Spinner, cx } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
+import { presetRange } from "@/lib/dateRanges";
 
 /** v2.25: the Boss's order analytics dashboard. */
 interface Row {
@@ -16,7 +17,7 @@ interface Row {
   status_label: string; amount: string | null; received: string; balance: string | null; payment: string; order_date: string;
 }
 interface Data {
-  month: string; month_label: string; include_old: boolean;
+  month: string; month_label: string; include_old: boolean; start?: string; end?: string;
   cards: { key: string; label: string; count: number; orders: Row[] }[];
   pipeline: { stage: string; label: string; count: number }[];
   payment_mix: { key: string; count: number; value: string; received: string }[];
@@ -27,13 +28,13 @@ interface Data {
 }
 
 const CARD_STYLE: Record<string, { icon: LucideIcon; from: string; to: string; note: string }> = {
-  month: { icon: ClipboardList, from: "#7c3aed", to: "#c026d3", note: "received this month" },
-  advance: { icon: HandCoins, from: "#f97316", to: "#ef4444", note: "only the 1st payment in" },
-  second: { icon: CreditCard, from: "#f59e0b", to: "#eab308", note: "2nd payment received" },
-  printing: { icon: Printer, from: "#2563eb", to: "#06b6d4", note: "in the production stage" },
-  paid_waiting: { icon: PackageCheck, from: "#059669", to: "#22c55e", note: "fully paid, not yet sent" },
-  dispatch: { icon: Truck, from: "#0ea5e9", to: "#6366f1", note: "on the way to the customer" },
-  delivered: { icon: BadgeCheck, from: "#16a34a", to: "#0d9488", note: "reached the customer this month" },
+  month: { icon: ClipboardList, from: "#7c3aed", to: "#c026d3", note: "received in the period" },
+  advance: { icon: HandCoins, from: "#f97316", to: "#ef4444", note: "right now · only the 1st payment in" },
+  second: { icon: CreditCard, from: "#f59e0b", to: "#eab308", note: "right now · 2nd payment received" },
+  printing: { icon: Printer, from: "#2563eb", to: "#06b6d4", note: "right now · in production" },
+  paid_waiting: { icon: PackageCheck, from: "#059669", to: "#22c55e", note: "right now · paid, not yet sent" },
+  dispatch: { icon: Truck, from: "#0ea5e9", to: "#6366f1", note: "right now · on the way" },
+  delivered: { icon: BadgeCheck, from: "#16a34a", to: "#0d9488", note: "reached the customer in the period" },
 };
 const PIPE_COLORS = ["#8b5cf6", "#a855f7", "#d946ef", "#f43f5e", "#f97316", "#3b82f6", "#14b8a6", "#0ea5e9"];
 const MIX: Record<string, { label: string; color: string }> = {
@@ -49,7 +50,10 @@ const PAY_TAG: Record<string, string> = {
 
 const inr = (v: string | number | null | undefined) =>
   v === null || v === undefined ? "—" : "₹" + Number(v).toLocaleString("en-IN", { maximumFractionDigits: 0 });
-const thisMonth = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).slice(0, 7);
+const todayIso = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+// v2.81 (Boss, 20 Dec 2026): any period; always opens on This month
+type Period = "today" | "yesterday" | "month" | "last_month" | "custom";
+const PERIODS: [Period, string][] = [["today", "Today"], ["yesterday", "Yesterday"], ["month", "This month"], ["last_month", "Last month"], ["custom", "Custom"]];
 
 function Donut({ parts }: { parts: { value: number; color: string }[] }) {
   const total = parts.reduce((a, p) => a + p.value, 0);
@@ -71,7 +75,8 @@ function Donut({ parts }: { parts: { value: number; color: string }[] }) {
 }
 
 export function OrderAnalytics() {
-  const [month, setMonth] = useState(thisMonth());
+  const [period, setPeriod] = useState<Period>("month");
+  const [range, setRange] = useState(() => presetRange("month"));
   const [includeOld, setIncludeOld] = useState(false);
   const [data, setData] = useState<Data | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -82,9 +87,14 @@ export function OrderAnalytics() {
   useEffect(() => {
     setLoading(true);
     setError(null);
-    api<Data>(`/analytics/orders?month=${month}${includeOld ? "&include_old=true" : ""}`)
+    if (!range.start || !range.end) { setLoading(false); return; }
+    api<Data>(`/analytics/orders?start=${range.start}&end=${range.end}${includeOld ? "&include_old=true" : ""}`)
       .then(setData).catch((e) => setError(errorMessage(e))).finally(() => setLoading(false));
-  }, [month, includeOld, reload]);
+  }, [range.start, range.end, includeOld, reload]);
+  const pick = (p: Period) => {
+    setPeriod(p);
+    if (p !== "custom") setRange(presetRange(p));
+  };
 
   const card = useMemo(() => data?.cards.find((c) => c.key === picked) ?? null, [data, picked]);
   const pipeMax = Math.max(1, ...(data?.pipeline.map((p) => p.count) ?? [1]));
@@ -112,8 +122,25 @@ export function OrderAnalytics() {
             )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            <input type="month" value={month} max={thisMonth()} onChange={(e) => e.target.value && setMonth(e.target.value)} aria-label="Month"
-              className="rounded-lg border-0 bg-white/15 px-3 py-2 text-sm text-white backdrop-blur [color-scheme:dark]" />
+            <div className="flex flex-wrap rounded-lg bg-white/10 p-0.5 text-xs" role="group" aria-label="Period">
+              {PERIODS.map(([k, label]) => (
+                <button key={k} type="button" onClick={() => pick(k)}
+                  className={cx("rounded-md px-2.5 py-1.5 font-medium", period === k ? "bg-white text-violet-900" : "text-white/85 hover:bg-white/15")}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            {period === "custom" && (
+              <div className="flex items-center gap-1 text-xs">
+                <input type="date" value={range.start} max={range.end || todayIso()} aria-label="From"
+                  onChange={(e) => setRange((r) => ({ ...r, start: e.target.value }))}
+                  className="rounded-lg border-0 bg-white/15 px-2 py-1.5 text-sm text-white [color-scheme:dark]" />
+                <span>to</span>
+                <input type="date" value={range.end} min={range.start || undefined} max={todayIso()} aria-label="To"
+                  onChange={(e) => setRange((r) => ({ ...r, end: e.target.value }))}
+                  className="rounded-lg border-0 bg-white/15 px-2 py-1.5 text-sm text-white [color-scheme:dark]" />
+              </div>
+            )}
             <label className="flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs">
               <input type="checkbox" checked={includeOld} onChange={(e) => setIncludeOld(e.target.checked)} /> Include old imported orders
             </label>
@@ -148,7 +175,7 @@ export function OrderAnalytics() {
             })}
           </div>
           <p className="-mt-3 text-xs text-slate-500">
-            Cards 2–6 count all open orders, whenever they came in. Payment stage counts payments recorded in the CRM (verified or not). Click a card to see its orders.
+            &ldquo;Right now&rdquo; cards count all open orders today, whatever the period. &ldquo;Total orders&rdquo; and &ldquo;Delivered&rdquo; follow the period; orders returned to the salesperson still count. Payment stage counts payments recorded in the CRM (verified or not). Click a card to see its orders.
           </p>
 
           {card && (
@@ -192,7 +219,7 @@ export function OrderAnalytics() {
           <div className="grid gap-6 lg:grid-cols-5">
             {/* pipeline */}
             <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 lg:col-span-3">
-              <h2 className="font-semibold text-slate-900">Where open orders are now</h2>
+              <h2 className="font-semibold text-slate-900">Where open orders are now <span className="ml-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium uppercase text-slate-500">Right now</span></h2>
               <p className="mb-4 text-xs text-slate-500">{pipeTotal} open orders across the stages</p>
               <div className="mb-5 flex h-4 overflow-hidden rounded-full bg-slate-100">
                 {data.pipeline.map((p, i) => p.count > 0 && (
@@ -218,7 +245,7 @@ export function OrderAnalytics() {
             {/* payment mix */}
             <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200 lg:col-span-2">
               <h2 className="flex items-center gap-2 font-semibold text-slate-900"><Wallet className="h-4 w-4 text-violet-600" /> Payments · {data.month_label}</h2>
-              <p className="mb-3 text-xs text-slate-500">{mixTotal} orders this month by payment stage</p>
+              <p className="mb-3 text-xs text-slate-500">{mixTotal} orders in the period by payment stage</p>
               <div className="flex flex-wrap items-center gap-5">
                 <div className="relative">
                   <Donut parts={data.payment_mix.map((m) => ({ value: m.count, color: MIX[m.key].color }))} />
@@ -249,7 +276,7 @@ export function OrderAnalytics() {
           <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
             <h2 className="flex items-center gap-2 font-semibold text-slate-900"><Trophy className="h-5 w-5 text-amber-500" /> Salespeople · {data.month_label}</h2>
             <p className="mb-4 text-xs text-slate-500">
-              Orders each salesperson brought in this month, and the money they collected this month: <b>verified</b> payments
+              Orders each salesperson brought in during the period, and the money they collected in it: <b>verified</b> payments
               by payment date, on any order. Total includes extra payments.
             </p>
             <div className="mb-2 hidden grid-cols-[2rem_11rem_1fr_7rem_6.5rem_6.5rem_6.5rem_7rem] gap-3 text-right text-[11px] font-medium text-slate-500 lg:grid">
@@ -311,7 +338,7 @@ export function OrderAnalytics() {
           {data.designers && data.designers.length > 0 && (
             <div className="rounded-2xl bg-white p-5 shadow-sm ring-1 ring-slate-200">
               <h2 className="flex items-center gap-2 font-semibold text-slate-900"><Palette className="h-5 w-5 text-fuchsia-500" /> Designers · {data.month_label}</h2>
-              <p className="mb-4 text-xs text-slate-500">Designs the customer approved this month. Fewer proofs per job = approved faster.</p>
+              <p className="mb-4 text-xs text-slate-500">Designs the customer approved in the period. Fewer proofs per job = approved faster.</p>
               <ul className="space-y-3">
                 {data.designers.map((d, i) => {
                   const medal = i === 0 && d.approved > 0 ? { icon: Crown, cls: "text-amber-500" } : i === 1 && d.approved > 0 ? { icon: Medal, cls: "text-slate-400" }

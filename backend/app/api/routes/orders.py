@@ -182,6 +182,7 @@ def list_orders(
     start: date | None = None,
     end: date | None = None,
     payment_due: bool = False,  # v2.37: credit orders not fully paid
+    order_type: str | None = Query(default=None, pattern="^(printing|digital)$"),  # v2.81
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=25, ge=1, le=100),
 ):
@@ -190,7 +191,7 @@ def list_orders(
     f = svc.OrderFilters(q=q, stage=stage, status=status_, salesperson_id=salesperson_id,
                          designer_id=designer_id, scope=scope, include_closed=include_closed, old=old,
                          date_field=date_field, start=start, end=end, payment_due=payment_due,
-                         hide_inactive=hide_inactive)
+                         hide_inactive=hide_inactive, order_type=order_type)
     rows, total, page, size = svc.list_orders(db, user, f, page=page, page_size=page_size)
     extra = svc.amount_sum(db, user, f) if svc.sees_all(user) else {}
     return OrderPage(items=[OrderListItem(**_list_item(o)) for o in rows], total=total, page=page, page_size=size,
