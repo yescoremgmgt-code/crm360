@@ -6,6 +6,7 @@ Production staff can open orders but never get this PDF, so they don't see price
 from __future__ import annotations
 
 import io
+import re
 from datetime import date
 from decimal import Decimal
 from xml.sax.saxutils import escape
@@ -96,6 +97,16 @@ def pdf(db: Session, user: User, o: SalesOrder) -> bytes:
             txt = escape(txt).replace("\n", "<br/>")
         return Paragraph(txt, st(**kw))
 
+    # v2.84 (Boss, 21 Dec 2026): product details as labelled points instead of comma-joined lines
+    def point(label: str | None, value: str | None, *, level: int = 0, size: float = 8.3) -> Paragraph:
+        sz = size + PRINT_SIZE_BUMP
+        style = ParagraphStyle("pt", fontName=font, fontSize=sz, leading=sz * 1.35, textColor=ink,
+                               leftIndent=(9 + 9 * level), bulletIndent=(1 + 9 * level), spaceBefore=0.6,
+                               bulletFontName=bold, bulletFontSize=sz)
+        txt = f'<font name="{bold}">{escape(label)}:</font> ' if label else ""
+        txt += escape(value or "")
+        return Paragraph(txt, style, bulletText="•" if level == 0 else "–")
+
     buf = io.BytesIO()
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm,
                             bottomMargin=14 * mm, title=f"Sales order {o.order_code}", author=seller)
@@ -159,16 +170,7 @@ def pdf(db: Session, user: User, o: SalesOrder) -> bytes:
     rows = [[para(h, size=8.5, b=True, color=colors.white, align=TA_RIGHT if i >= 2 else 0)
              for i, h in enumerate(heads)]]
     for n, it in enumerate(items, start=1):
-        spec = ", ".join(x for x in (it["finished_size"], it["paper_type"], f"{it['gsm']} GSM" if it["gsm"] else None,
-                                     it["paper_size"], it["printing_colours"], it["printing_sides"],
-                                     (f"{it['lamination']} lamination" + (f" ({it['lamination_sides']})" if it.get("lamination_sides") else ""))
-                                     if it["lamination"] and it["lamination"] != "None" else None)
-                         if x)
-        extra = [x for x in (spec, it["finishing"],
-                             ", ".join(base.FILE_OPTIONS.get(k, k) for k in it["file_options"] or []) or None,
-                             it["product_details"]) if x]
-        # v2.23: description lines darker and bold so they read easily on paper
-        cell = [para(it["product"], size=9.5, b=True)] + [para(x, size=8.3, b=True, color=ink) for x in extra]
+        cell = [para(it["product"], size=9.5, b=True)] + _detail_points(it, point)
         row = [para(n, size=9), cell, para(f"{_qty(it['quantity'])} {it['unit']}", size=8.5, align=TA_RIGHT),
                para(_rs(it["rate"], rupee) if it["rate"] is not None else "—", size=8.5, align=TA_RIGHT)]
         if taxed:
@@ -239,8 +241,11 @@ def pdf(db: Session, user: User, o: SalesOrder) -> bytes:
     notes = [("Design", o.design_requirements), ("Delivery instructions", o.delivery_instructions),
              ("Special instructions", o.special_instructions)]
     for title, text in notes:
-        if text:
-            story += [para(title, size=9, b=True), para(text, size=8.8, b=True, color=ink), Spacer(1, 2.5 * mm)]
+        lines = [x.strip(" -•\t") for x in (text or "").splitlines() if x.strip(" -•\t")]
+        if lines:  # v2.84: one point per line
+            story += [para(title, size=9, b=True)]
+            story += [point(None, x, size=8.8) for x in lines] if len(lines) > 1 else [para(lines[0], size=8.8, b=True, color=ink)]
+            story += [Spacer(1, 2.5 * mm)]
 
     # v2.23: no customer signature on the sales order
     sign = Table([["", [para(f"For {seller}", size=9, b=True, align=TA_RIGHT), Spacer(1, 12 * mm),
@@ -251,3 +256,37 @@ def pdf(db: Session, user: User, o: SalesOrder) -> bytes:
                    size=7.5, color=muted, align=1)]
     doc.build(story)
     return buf.getvalue()
+
+
+def _split_details(text: str | None) -> list[str]:
+    """v2.84: the salesperson's free text, one point per line or comma (not inside numbers like 1,000)."""
+    parts = re.split(r"\n|;|,(?!\d)", text or "")
+    out = [x.strip(" -•\t.") for x in parts if x.strip(" -•\t.")]
+    return [x[0].upper() + x[1:] for x in out]
+
+
+def _detail_points(it: dict, point) -> list:
+    """The product's specification as labelled points; empty ones are left out."""
+    def join(*xs) -> str | None:
+        return " · ".join(str(x) for x in xs if x) or None
+
+    lam = None
+    if it.get("lamination") and it["lamination"] != "None":
+        lam = it["lamination"] + (f" ({it['lamination_sides']})" if it.get("lamination_sides") else "")
+    files = ", ".join(base.FILE_OPTIONS.get(k, k) for k in it.get("file_options") or []) or None
+    out = [point(label, value) for label, value in (
+        ("Size", it.get("finished_size")),
+        ("Paper", join(it.get("paper_type"), f"{it['gsm']} GSM" if it.get("gsm") else None)),
+        ("Paper size", it.get("paper_size")),
+        ("Printing", join(it.get("printing_colours"), it.get("printing_sides"))),
+        ("Lamination", lam),
+        ("Finishing", it.get("finishing")),
+        ("Design file", files),
+    ) if value]
+    details = _split_details(it.get("product_details"))
+    if len(details) == 1:
+        out.append(point("Details", details[0]))
+    elif details:
+        out.append(point("Details", None))
+        out += [point(None, d, level=1) for d in details]
+    return out
