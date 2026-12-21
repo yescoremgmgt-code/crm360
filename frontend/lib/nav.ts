@@ -151,6 +151,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "My Drive", href: "/employee/drive", icon: HardDrive, feature: "drive" },
   { label: "Password Vault", href: "/employee/vault", icon: KeyRound, feature: "vault" },
   { label: "Marketing", href: "/employee/marketing", icon: Megaphone, feature: "marketing" }, // v2.39
+  { label: "Analytics", href: "/employee/analytics", icon: PieChart, roles: ["analytics"] }, // v2.83: Lalan Sir
   { label: "Order Pipeline", href: "/employee/orders/pipeline", icon: LayoutGrid, roles: ["management", "design_escalation"] },
   { label: "Vendors", href: "/employee/vendors", icon: Factory, roles: ["management"] },
   { label: "Team today", href: "/employee/team-today", icon: CalendarCheck, roles: ["management"] }, // v2.75

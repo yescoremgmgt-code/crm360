@@ -111,8 +111,8 @@ def _period_label(start: date, end: date) -> str:
 
 def dashboard(db: Session, user: User, *, month: str | None = None, include_old: bool = False,
               start: date | None = None, end: date | None = None) -> dict:
-    if not base.is_admin(user):
-        raise ForbiddenError("Only the Boss can see the analytics dashboard.")
+    if not base.has_role(user, "analytics"):  # v2.83: the Boss, and anyone given the "analytics" role (Lalan Sir)
+        raise ForbiddenError("You don't have access to Analytics.")
     start, end = _period(month, start, end)
     q = select(SalesOrder).options(selectinload(SalesOrder.salesperson), selectinload(SalesOrder.designer),
                                    selectinload(SalesOrder.items).selectinload(OrderItem.design)).where(SalesOrder.submitted_at.is_not(None)

@@ -5,6 +5,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 
 import { Alert, Spinner, cx } from "@/components/ui";
@@ -75,6 +76,7 @@ function Donut({ parts }: { parts: { value: number; color: string }[] }) {
 }
 
 export function OrderAnalytics() {
+  const base = usePathname()?.startsWith("/employee") ? "/employee" : "/admin"; // v2.83: Lalan Sir opens it from /employee
   const [period, setPeriod] = useState<Period>("month");
   const [range, setRange] = useState(() => presetRange("month"));
   const [includeOld, setIncludeOld] = useState(false);
@@ -198,7 +200,7 @@ export function OrderAnalytics() {
                     <tbody className="divide-y divide-slate-100">
                       {card.orders.map((o) => (
                         <tr key={o.id} className="hover:bg-slate-50">
-                          <td className="px-4 py-2"><Link href={`/admin/orders/${o.id}`} className="font-mono text-xs font-semibold text-navy-700 hover:underline">{o.order_code}</Link>
+                          <td className="px-4 py-2"><Link href={`${base}/orders/${o.id}`} className="font-mono text-xs font-semibold text-navy-700 hover:underline">{o.order_code}</Link>
                             <div className="text-[11px] text-slate-400">{o.order_date}</div></td>
                           <td className="px-4 py-2 font-medium text-slate-900">{o.customer_name}</td>
                           <td className="px-4 py-2 text-slate-600">{o.salesperson ?? "—"}</td>

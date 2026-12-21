@@ -170,7 +170,11 @@ def _tell_about_new_roles(db: Session, user: User, old: list[str], new: list[str
         notify(db, [user.id], type="graphic.role", title="You are now a Digital Designer",
                body="Open Graphic Jobs in the menu to see your design jobs and upload your designs.",
                actor_id=actor_id, link="/employee/graphic-jobs")
-    added = [r for r in new if r not in old and r not in ("lead_reporter", "video_editor", "graphic_designer")]
+    if "analytics" in new and "analytics" not in old:  # v2.83
+        notify(db, [user.id], type="user.roles", title="You can now see Analytics",
+               body="Open Analytics in the menu for orders, collections, salespeople and designers.",
+               actor_id=actor_id, link="/employee/analytics")
+    added = [r for r in new if r not in old and r not in ("lead_reporter", "video_editor", "graphic_designer", "analytics")]
     if added:
         from app.services.orders import WORK_ROLES
 
