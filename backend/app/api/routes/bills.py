@@ -346,7 +346,7 @@ def list_bills(user: CurrentUser, db: DbDep, q: str | None = None, business: str
     rows, total = svc.listing(db, user, q=q, business=business, start=start, end=end, status=status, page=page,
                               page_size=page_size)
     codes = {o.id: o.order_code for o in db.query(SalesOrder).filter(SalesOrder.id.in_([r.order_id for r in rows if r.order_id]))}
-    return {"items": [{"id": r.id, "invoice_no": r.invoice_no, "business_label": svc.BUSINESSES[r.business],
+    return {"items": [{"id": r.id, "invoice_no": r.invoice_no, "old_invoice_no": r.old_invoice_no, "business_label": svc.BUSINESSES[r.business],
                        "invoice_date": r.invoice_date, "customer_name": r.customer_name,
                        "customer_company": r.customer_company, "order_id": r.order_id,
                        "order_code": codes.get(r.order_id), "grand_total": r.grand_total, "status": r.status,

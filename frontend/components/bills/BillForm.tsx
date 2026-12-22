@@ -284,7 +284,7 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
                 </Alert>
               </div>
             ) : (
-              <p className="mt-2 text-xs text-slate-500">{profile.legal_name} · {profile.state} ({profile.state_code}) · numbers like {profile.invoice_prefix}/2026-27/0001</p>
+              <p className="mt-2 text-xs text-slate-500">{profile.legal_name} · {profile.state} ({profile.state_code}) · bill numbers run on: 3861, 3862 …</p>
             )}
           </Card>
 

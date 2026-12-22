@@ -174,7 +174,7 @@ export function BillingSettingsCard() {
           <Field label="PAN" name="bp-pan" value={f.pan} onChange={(e) => setF({ ...f, pan: e.target.value.toUpperCase() })} maxLength={10} />
           <Field label="Phone" name="bp-phone" value={f.phone} onChange={set("phone")} maxLength={40} />
           <Field label="Email" name="bp-email" type="email" value={f.email} onChange={set("email")} maxLength={255} />
-          <Field label="Bill number prefix *" name="bp-prefix" value={f.invoice_prefix} onChange={(e) => setF({ ...f, invoice_prefix: e.target.value.toUpperCase() })} maxLength={10} hint={`Bills will be numbered ${f.invoice_prefix || "YP"}/2026-27/0001`} />
+          <Field label="Bill number prefix *" name="bp-prefix" value={f.invoice_prefix} onChange={(e) => setF({ ...f, invoice_prefix: e.target.value.toUpperCase() })} maxLength={10} hint="Short code for this business (bill numbers themselves are plain: 3861, 3862 …)" />
           <Field label="Default HSN/SAC" name="bp-hsn" value={f.default_hsn} onChange={set("default_hsn")} maxLength={10} hint="Filled in on new bill lines" />
           <SelectField label="Default GST" name="bp-gst" value={f.default_gst} onChange={(v) => setF({ ...f, default_gst: v })} options={rates.map((r) => ({ value: String(r), label: `${r}%` }))} />
           <Field label="Bank name" name="bp-bank" value={f.bank_name} onChange={set("bank_name")} maxLength={120} />

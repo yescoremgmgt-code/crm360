@@ -317,11 +317,15 @@ def draft_from_order(db: Session, user: User, order_id: int) -> dict:
     }
 
 
-def _next_number(db: Session, business: str, fy: str) -> int:
+# v2.87 (Boss, 22 Dec 2026): plain numbers (3861, 3862 …), one running series per business, never reset in April
+FIRST_BILL_NO = 3861
+
+
+def _next_number(db: Session, business: str, fy: str | None = None) -> int:
     return db.execute(text(
-        "INSERT INTO invoice_counters (business, fy, last_no) VALUES (:b, :f, 1) "
+        "INSERT INTO invoice_counters (business, fy, last_no) VALUES (:b, 'all', :first) "
         "ON CONFLICT (business, fy) DO UPDATE SET last_no = invoice_counters.last_no + 1 RETURNING last_no"
-    ), {"b": business, "f": fy}).scalar_one()
+    ), {"b": business, "first": FIRST_BILL_NO}).scalar_one()
 
 
 def fit_rates(items: list[dict], intra: bool, target) -> dict:
@@ -533,7 +537,7 @@ def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: In
     fy = fy_of(inv_date)
     seq = _next_number(db, business, fy)
     inv = Invoice(
-        invoice_no=f"{p.invoice_prefix}/{fy}/{seq:04d}", business=business, fy=fy, seq=seq, invoice_date=inv_date,
+        invoice_no=str(seq), business=business, fy=fy, seq=seq, invoice_date=inv_date,
         order_id=order.id if order else None, replaces_id=move_from.id if move_from else None,
         seller={**{k: (str(v) if isinstance(v, Decimal) else v) for k, v in profile_out(p).items()},
                 "discount_on_total": True},  # v2.74: the bill shows one discount on the total (no per-line column)
@@ -666,9 +670,7 @@ def edit(db: Session, user: User, inv_id: int, data: dict, reason: str, *, ip: s
         inv_date = date.fromisoformat(inv_date)
     if inv_date > today():
         raise ServiceError("The bill date can't be in the future.", field="invoice_date")
-    if fy_of(inv_date) != inv.fy:
-        raise ServiceError(f"The bill number belongs to financial year {inv.fy}; keep the date in that year.",
-                           field="invoice_date")
+    # v2.87: numbers run on across years, so a bill's date may move into another financial year
 
     old_total = inv.grand_total
     db.add(InvoiceVersion(invoice_id=inv.id, version=inv.version, snapshot=_snapshot(inv), replaced_by_id=user.id,
@@ -871,7 +873,8 @@ def listing(db: Session, user: User, *, q: str | None, business: str | None, sta
         stmt = stmt.where(Invoice.invoice_date <= end)
     if q:
         like = f"%{q.strip()}%"
-        stmt = stmt.where(or_(Invoice.invoice_no.ilike(like), Invoice.customer_name.ilike(like),
+        stmt = stmt.where(or_(Invoice.invoice_no.ilike(like), Invoice.old_invoice_no.ilike(like),
+                              Invoice.customer_name.ilike(like),
                               Invoice.customer_company.ilike(like), Invoice.customer_gstin.ilike(like)))
     total = db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
     rows = db.scalars(stmt.order_by(Invoice.invoice_date.desc(), Invoice.id.desc())
@@ -905,7 +908,8 @@ def _move_links(inv: Invoice) -> dict:
 
 def invoice_out(inv: Invoice, order_code: str | None = None) -> dict:
     return {
-        "id": inv.id, "invoice_no": inv.invoice_no, "business": inv.business, "business_label": BUSINESSES[inv.business],
+        "id": inv.id, "invoice_no": inv.invoice_no, "old_invoice_no": getattr(inv, "old_invoice_no", None),
+        "business": inv.business, "business_label": BUSINESSES[inv.business],
         "invoice_date": inv.invoice_date, "order_id": inv.order_id, "order_code": order_code, "seller": inv.seller,
         "customer_name": inv.customer_name, "customer_company": inv.customer_company,
         "customer_address": inv.customer_address, "customer_gstin": inv.customer_gstin,

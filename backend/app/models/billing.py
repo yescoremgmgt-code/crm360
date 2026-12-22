@@ -48,7 +48,8 @@ class Invoice(Base):
     __tablename__ = "invoices"
 
     id: Mapped[int] = pk()
-    invoice_no: Mapped[str] = mapped_column(String(30), nullable=False, unique=True)
+    invoice_no: Mapped[str] = mapped_column(String(30), nullable=False)  # v2.87: plain, unique per business
+    old_invoice_no: Mapped[str | None] = mapped_column(String(30))  # v2.87: number before the renumbering
     business: Mapped[str] = mapped_column(String(20), ForeignKey("billing_profiles.business", ondelete="RESTRICT"), nullable=False)
     fy: Mapped[str] = mapped_column(String(7), nullable=False)
     seq: Mapped[int] = mapped_column(Integer, nullable=False)

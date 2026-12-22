@@ -160,6 +160,7 @@ export interface Bill {
   status: "issued" | "cancelled";
   cancelled_at: string | null;
   cancel_reason: string | null;
+  old_invoice_no?: string | null; // v2.87: number before the renumbering
   replaces?: { id: number; invoice_no: string } | null; // v2.86: moved from another business
   replaced_by?: { id: number; invoice_no: string } | null;
   cancelled_by: string | null;
@@ -189,6 +190,7 @@ export interface BillEditInfo {
 export interface BillRow {
   id: number;
   invoice_no: string;
+  old_invoice_no?: string | null; // v2.87
   business_label: string;
   invoice_date: string;
   customer_name: string;

@@ -134,6 +134,9 @@ export function BillView({ id, base }: { id: number; base: string }) {
           </Alert>
         </div>
       )}
+      {bill.old_invoice_no && (
+        <p className="mb-3 text-sm text-slate-500 print:hidden">Earlier no. <span className="font-medium text-slate-700">{bill.old_invoice_no}</span> (bills were renumbered on 22 Dec 2026)</p>
+      )}
       {bill.replaces && (
         <div className="mb-4 print:hidden">
           <Alert tone="navy">

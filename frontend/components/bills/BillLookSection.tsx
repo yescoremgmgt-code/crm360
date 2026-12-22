@@ -27,7 +27,7 @@ function sampleBill(seller: Partial<BillingProfile>, signature: number | null): 
   const items = [item("Sample product A (preview only)", 1000, 4.5), item("Sample product B (preview only)", 500, 2)];
   const taxable = items.reduce((a, i) => a + i.taxable, 0);
   return {
-    id: 0, invoice_no: `${seller.invoice_prefix || "YP"}/2026-27/0001`, business: seller.business ?? "", business_label: "",
+    id: 0, invoice_no: "3861", business: seller.business ?? "", business_label: "",
     invoice_date: new Date().toISOString().slice(0, 10), order_id: null, order_code: null,
     seller: seller as BillingProfile, customer_name: "Sample Customer", customer_company: "Sample Clinic",
     customer_address: "Customer address line", customer_gstin: null, customer_phone: null,

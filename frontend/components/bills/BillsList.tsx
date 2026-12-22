@@ -48,7 +48,7 @@ export function BillsList({ base }: { base: string }) {
       <UnbilledBox />
       <Card className="mb-4 p-4">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <Field label="Search" name="bq" placeholder="Bill no, customer, GSTIN" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
+          <Field label="Search" name="bq" placeholder="Bill no (new or old), customer, GSTIN" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
           <SelectField label="Business" name="bb" value={business} onChange={(v) => { setBusiness(v); setPage(1); }}
             options={[{ value: "", label: "All" }, ...(meta?.businesses ?? []).map((b) => ({ value: b.key, label: b.label }))]} />
           <SelectField label="Status" name="bs" value={status} onChange={(v) => { setStatus(v); setPage(1); }}
@@ -79,7 +79,8 @@ export function BillsList({ base }: { base: string }) {
             <tbody className="divide-y divide-slate-100">
               {rows.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50">
-                  <td className="px-4 py-2"><Link href={`${base}/bills/${r.id}`} className="font-mono text-navy-700 hover:underline">{r.invoice_no}</Link></td>
+                  <td className="px-4 py-2"><Link href={`${base}/bills/${r.id}`} className="font-mono text-navy-700 hover:underline">{r.invoice_no}</Link>
+                    {r.old_invoice_no && <span className="block text-[11px] text-slate-400">was {r.old_invoice_no}</span>}</td>
                   <td className="px-4 py-2 whitespace-nowrap">{formatDate(r.invoice_date)}</td>
                   <td className="px-4 py-2">{r.customer_company || r.customer_name}</td>
                   <td className="px-4 py-2">{r.business_label}</td>
