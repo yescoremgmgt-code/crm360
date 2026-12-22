@@ -235,6 +235,29 @@ FILE_OPTIONS: dict[str, str] = {
     "right_attach_pocket": "Right attach pocket",
 }
 
+# v2.85 (Boss, 21 Dec 2026): left + right is written as one "Both" option
+BOTH_POCKETS = (("left_pocket", "right_pocket", "Both pocket"),
+                ("left_attach_pocket", "right_attach_pocket", "Both attach pocket"))
+DELIVERY_CHARGES: dict[str, str] = {"50_off": "50% OFF", "100_off": "100% OFF", "client_side": "Client side"}
+
+
+def file_option_labels(keys) -> list[str]:
+    ks = list(keys or [])
+    both = [b for b in BOTH_POCKETS if b[0] in ks and b[1] in ks]
+    skip = {k for b in both for k in b[:2]}
+    out = []
+    for k, label in FILE_OPTIONS.items():
+        if k not in ks:
+            continue
+        b = next((b for b in both if b[0] == k), None)
+        if b:
+            out.append(b[2])
+        elif k not in skip:
+            out.append(label)
+    out += [k for k in ks if k not in FILE_OPTIONS]
+    return out
+
+
 FILE_CATEGORIES = {"order", "customer_matter", "design_proof", "bill", "challan", "dispatch", "other",
                    "final_copy"}  # v2.76: the final copy images Lallan Sir approves before the plate
 
@@ -270,6 +293,7 @@ FIELD_LABELS: dict[str, str] = {
     "reference_order_code": "Reference order",
     "delivery_date": "Delivery date",
     "delivery_mode": "Delivery mode",
+    "delivery_charges": "Delivery charges",
     "delivery_instructions": "Delivery instructions",
     "special_instructions": "Special instructions",
     "rate": "Rate (₹)",
@@ -570,9 +594,11 @@ def _fmt(v) -> str | None:
     if isinstance(v, bool):
         return "Yes" if v else "No"
     if isinstance(v, list):
-        return ", ".join(FILE_OPTIONS.get(x, x) for x in v) or "None"
+        return ", ".join(file_option_labels(v)) or "None"
     if isinstance(v, date):
         return v.strftime("%d %b %Y")
+    if isinstance(v, str) and v in DELIVERY_CHARGES:  # v2.85
+        return DELIVERY_CHARGES[v]
     return str(v)
 
 

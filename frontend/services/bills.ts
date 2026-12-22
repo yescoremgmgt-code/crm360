@@ -72,6 +72,8 @@ export interface BillDraft {
   items: BillItemIn[];
   /** v2.14: why the bill can't be made yet (order not fully paid), or null */
   blocked?: string | null;
+  delivery_charges?: string | null; // v2.85
+  needs_delivery_charges?: boolean;
   // v2.54: shown on the bill page only (never printed on the bill)
   order_amount?: string | null;
   received?: string | null;
@@ -83,6 +85,7 @@ export interface BillDraft {
 export interface BillIn {
   business: string;
   order_id?: number | null;
+  delivery_charges?: string | null; // v2.85: sets the order's delivery charges if it has none
   invoice_date?: string | null;
   customer_name: string;
   customer_company?: string | null;
@@ -157,6 +160,8 @@ export interface Bill {
   status: "issued" | "cancelled";
   cancelled_at: string | null;
   cancel_reason: string | null;
+  replaces?: { id: number; invoice_no: string } | null; // v2.86: moved from another business
+  replaced_by?: { id: number; invoice_no: string } | null;
   cancelled_by: string | null;
   created_by: string | null;
   created_at: string;
@@ -244,8 +249,8 @@ export const billsService = {
   create: (body: BillIn) => api<{ id: number; invoice_no: string }>("/bills", { method: "POST", body }),
   get: (id: number) => api<Bill>(`/bills/${id}`),
   cancel: (id: number, reason: string) => api<Bill>(`/bills/${id}/cancel`, { method: "POST", body: { reason } }),
-  edit: (id: number, body: Omit<BillIn, "business" | "order_id"> & { reason: string }) =>
-    api<{ id: number; invoice_no: string; version: number }>(`/bills/${id}`, { method: "PUT", body }),
+  edit: (id: number, body: Omit<BillIn, "business" | "order_id"> & { reason: string; business?: string | null }) =>
+    api<{ id: number; invoice_no: string; version: number; moved_from?: number | null }>(`/bills/${id}`, { method: "PUT", body }),
   requestEdit: (id: number, reason: string) =>
     api<{ id: number; status: string }>(`/bills/${id}/edit-request`, { method: "POST", body: { reason } }),
   decideRequest: (requestId: number, approve: boolean, note?: string) =>

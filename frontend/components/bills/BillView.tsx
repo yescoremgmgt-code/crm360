@@ -128,7 +128,17 @@ export function BillView({ id, base }: { id: number; base: string }) {
       )}
       {cancelled && (
         <div className="mb-4 print:hidden">
-          <Alert>Cancelled {formatDateTime(bill.cancelled_at)} by {bill.cancelled_by} — {bill.cancel_reason}</Alert>
+          <Alert>
+            Cancelled {formatDateTime(bill.cancelled_at)} by {bill.cancelled_by} — {bill.cancel_reason}
+            {bill.replaced_by && <> · Replaced by <Link href={`${base}/bills/${bill.replaced_by.id}`} className="font-semibold underline">{bill.replaced_by.invoice_no}</Link></>}
+          </Alert>
+        </div>
+      )}
+      {bill.replaces && (
+        <div className="mb-4 print:hidden">
+          <Alert tone="navy">
+            Replaces bill <Link href={`${base}/bills/${bill.replaces.id}`} className="font-semibold underline">{bill.replaces.invoice_no}</Link> (moved from another business; that bill is cancelled).
+          </Alert>
         </div>
       )}
 

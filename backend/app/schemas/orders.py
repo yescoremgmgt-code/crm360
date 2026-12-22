@@ -111,6 +111,7 @@ class OrderFields(BaseModel):
 
     delivery_date: date | None = None
     delivery_mode: str | None = Field(default=None, max_length=40)
+    delivery_charges: str | None = Field(default=None, pattern="^(50_off|100_off|client_side)$")  # v2.85
     delivery_instructions: str | None = Field(default=None, max_length=2000)
     special_instructions: str | None = Field(default=None, max_length=5000)
     # v2.8: amounts (₹)
@@ -307,6 +308,7 @@ class OrderOut(OrderListItem):
     design_requirements: str | None
     reference_order_code: str | None
     delivery_mode: str | None
+    delivery_charges: str | None = None  # v2.85
     delivery_instructions: str | None
     special_instructions: str | None
     submit_count: int

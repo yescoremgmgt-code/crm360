@@ -17,7 +17,8 @@ import { errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { formatDate } from "@/lib/taskMeta";
 import {
-  FILE_OPTIONS,
+  DELIVERY_CHARGES,
+  fileOptionLabels,
   ordersService,
   rupee,
   type Order,
@@ -422,23 +423,24 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
             <Row k="Product" v={o.product} />
             <Row k="Quantity" v={formatQty(o.quantity, o.unit)} />
             <Row k="Details" v={o.product_details} wide />
-            <Row k="Finished size" v={o.finished_size} />
+            <Row k="Size" v={o.finished_size} />
             <Row k="Paper" v={[o.paper_type, o.gsm && `${o.gsm} GSM`, o.paper_size].filter(Boolean).join(" · ") || null} />
             <Row k="Printing" v={[o.printing_colours, o.printing_sides].filter(Boolean).join(" · ") || null} />
             <Row k="Lamination" v={o.lamination ? [o.lamination, o.lamination_sides].filter(Boolean).join(", ") : o.lamination} />
             <Row
               k="File cover options"
-              v={FILE_OPTIONS.filter(([key]) => o.file_options.includes(key)).map(([, label]) => label).join(", ") || "None"}
+              v={fileOptionLabels(o.file_options).join(", ") || "None"}
             />
             <Row k="Other finishing" v={o.finishing} wide />
           </Details>
           )}
           <Details title="Design & delivery">
             <Row k="Order date" v={o.order_date ? formatDate(o.order_date) : null} />
-            <Row k="Design" v={DESIGN_LABELS[o.design_type]} />
+            <Row k="Design" v={o.design_type === "new_design" ? null : DESIGN_LABELS[o.design_type]} />
             <Row k="Earlier order" v={o.reference_order_code} />
             <Row k="Requirements" v={o.design_requirements} wide />
             <Row k="Delivery mode" v={o.delivery_mode} />
+            <Row k="Delivery charges" v={DELIVERY_CHARGES.find(([k]) => k === o.delivery_charges)?.[1] ?? null} />
             <Row k="Delivery instructions" v={o.delivery_instructions} wide />
             <Row k="Special instructions" v={o.special_instructions} wide />
           </Details>

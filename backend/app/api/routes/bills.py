@@ -33,6 +33,7 @@ class TotalDiscountIn(BaseModel):  # v2.72: discount on the whole bill
 class BillIn(BaseModel):
     business: str = Field(pattern=BUSINESS_RE)
     order_id: int | None = None
+    delivery_charges: str | None = Field(default=None, pattern="^(50_off|100_off|client_side)$")  # v2.85
     invoice_date: date | None = None
     customer_name: str = Field(min_length=2, max_length=200)
     customer_company: str | None = Field(default=None, max_length=200)
@@ -394,6 +395,7 @@ class BillEditIn(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
     items: list[ItemIn] = Field(min_length=1, max_length=30)
     total_discount: TotalDiscountIn | None = None  # v2.72
+    business: str | None = Field(default=None, max_length=30)  # v2.86: another business = cancel + new bill there
     reason: str = Field(min_length=3, max_length=1000)
 
 
@@ -412,7 +414,8 @@ def edit_bill(bill_id: int, payload: BillEditIn, request: Request, user: Current
     reason = data.pop("reason")
     inv = svc.edit(db, user, bill_id, data, reason, ip=client_ip(request))
     db.commit()
-    return {"id": inv.id, "invoice_no": inv.invoice_no, "version": inv.version}
+    return {"id": inv.id, "invoice_no": inv.invoice_no, "version": inv.version,
+            "moved_from": bill_id if inv.id != bill_id else None}
 
 
 @router.post("/bills/{bill_id}/edit-request")

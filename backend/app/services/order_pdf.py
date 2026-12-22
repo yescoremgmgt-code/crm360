@@ -148,6 +148,8 @@ def pdf(db: Session, user: User, o: SalesOrder) -> bytes:
         info_rows.append(("Prices", "Inclusive of GST" if o.tax_mode == "inclusive" else "GST extra"))
     if o.delivery_mode:
         info_rows.append(("Delivery mode", o.delivery_mode))
+    if getattr(o, "delivery_charges", None):  # v2.85
+        info_rows.append(("Delivery charges", base.DELIVERY_CHARGES.get(o.delivery_charges, o.delivery_charges)))
     if sp:
         info_rows.append(("Salesperson", sp.full_name + (f" ({sp.phone})" if getattr(sp, "phone", None) else "")))
     info = Table([[para(k, size=8.5, color=muted), para(v, size=9, b=k == "Order no.")] for k, v in info_rows],
@@ -273,7 +275,7 @@ def _detail_points(it: dict, point) -> list:
     lam = None
     if it.get("lamination") and it["lamination"] != "None":
         lam = it["lamination"] + (f" ({it['lamination_sides']})" if it.get("lamination_sides") else "")
-    files = ", ".join(base.FILE_OPTIONS.get(k, k) for k in it.get("file_options") or []) or None
+    files = ", ".join(base.file_option_labels(it.get("file_options"))) or None  # v2.85: "Both pocket"
     out = [point(label, value) for label, value in (
         ("Size", it.get("finished_size")),
         ("Paper", join(it.get("paper_type"), f"{it['gsm']} GSM" if it.get("gsm") else None)),
@@ -281,7 +283,7 @@ def _detail_points(it: dict, point) -> list:
         ("Printing", join(it.get("printing_colours"), it.get("printing_sides"))),
         ("Lamination", lam),
         ("Finishing", it.get("finishing")),
-        ("Design file", files),
+        ("File cover", files),
     ) if value]
     details = _split_details(it.get("product_details"))
     if len(details) == 1:

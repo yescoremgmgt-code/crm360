@@ -307,6 +307,9 @@ def draft_from_order(db: Session, user: User, order_id: int) -> dict:
         # v2.74: the paise left from rounding the rates up become one discount on the total
         "discount_on_total": float(sum((Decimal(str(dc)) for *_, dc, _g in lines), Decimal("0"))),
         "blocked": blocked, "order_amount": o.amount_total,
+        # v2.85: a printing order needs its delivery charges before the bill (chosen on the bill page if missing)
+        "delivery_charges": getattr(o, "delivery_charges", None),
+        "needs_delivery_charges": o.order_type != "digital" and not getattr(o, "delivery_charges", None),
         # v2.54: shown on the bill page only (never printed on the bill)
         "received": paid["received"], "verified": paid["verified"],
         "balance": (o.amount_total - paid["received"]) if o.amount_total is not None else None,
@@ -468,8 +471,8 @@ def compute(items: list[dict], intra: bool) -> tuple[list[dict], dict]:
                    "round_off": grand - exact, "grand_total": grand}
 
 
-def create(db: Session, user: User, data: dict, *, ip: str | None) -> Invoice:
-    if not can_make_bills(user):
+def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: Invoice | None = None) -> Invoice:
+    if not can_make_bills(user) and move_from is None:
         raise ForbiddenError("Only salespeople, management and the Boss can make bills.")
     business = data.get("business")
     p = db.get(BillingProfile, business) if business else None
@@ -481,16 +484,28 @@ def create(db: Session, user: User, data: dict, *, ip: str | None) -> Invoice:
         order = db.get(SalesOrder, data["order_id"])
         if order is None or not order_svc.can_view(user, order):
             raise NotFoundError("Order not found.")
-        if not can_bill_order(user, order):
+        if not can_bill_order(user, order) and move_from is None:  # a move is allowed by the edit rules instead
             raise ForbiddenError("Only the order's salesperson, management or the Boss can bill this order.")
         if order.stage == "cancelled":
             raise ServiceError("This order was cancelled.")
+        dc = data.get("delivery_charges")
+        if dc and dc in order_svc.DELIVERY_CHARGES and dc != order.delivery_charges:  # v2.85: chosen on the bill page
+            old_dc = order.delivery_charges
+            order.delivery_charges = dc
+            order_svc._event(db, order, user, "order.edited", ip=ip,
+                             remarks=f"Delivery charges set to {order_svc.DELIVERY_CHARGES[dc]} while making the bill",
+                             changes=[{"field": "delivery_charges", "label": "Delivery charges",
+                                       "old": order_svc._fmt(old_dc), "new": order_svc._fmt(dc)}])
+        if (order.order_type != "digital" and not getattr(order, "delivery_charges", None)
+                and move_from is None):  # v2.85 (Boss, 21 Dec 2026); an older bill being moved is exempt
+            raise ServiceError("Choose the order's Delivery charges (50% OFF, 100% OFF or Client side) before making "
+                               "the bill — edit the order, Delivery section.", field="order_id")
         if db.scalar(select(Invoice.id).where(Invoice.order_id == order.id, Invoice.status == "issued")):
             raise ServiceError("This order already has a bill. Cancel it first if it needs to be made again.")
-        why = bill_blocked(db, order, user)
+        why = bill_blocked(db, order, user) if move_from is None else None  # a moved bill was already allowed
         if why:
             raise ServiceError(why)
-    elif not is_manager(user) and "salesperson" not in (user.work_roles or []):
+    elif not is_manager(user) and "salesperson" not in (user.work_roles or []) and move_from is None:
         raise ForbiddenError("Not allowed.")
 
     name = (data.get("customer_name") or "").strip()
@@ -513,13 +528,13 @@ def create(db: Session, user: User, data: dict, *, ip: str | None) -> Invoice:
         inv_date = date.fromisoformat(inv_date)
     if inv_date > today():
         raise ServiceError("The bill date can't be in the future.", field="invoice_date")
-    if (today() - inv_date).days > 30 and not is_boss(user):
+    if (today() - inv_date).days > 30 and not is_boss(user) and move_from is None:
         raise ServiceError("Bills can be dated at most 30 days back.", field="invoice_date")
     fy = fy_of(inv_date)
     seq = _next_number(db, business, fy)
     inv = Invoice(
         invoice_no=f"{p.invoice_prefix}/{fy}/{seq:04d}", business=business, fy=fy, seq=seq, invoice_date=inv_date,
-        order_id=order.id if order else None,
+        order_id=order.id if order else None, replaces_id=move_from.id if move_from else None,
         seller={**{k: (str(v) if isinstance(v, Decimal) else v) for k, v in profile_out(p).items()},
                 "discount_on_total": True},  # v2.74: the bill shows one discount on the total (no per-line column)
         customer_name=name[:200], customer_company=(data.get("customer_company") or "").strip()[:200] or None,
@@ -543,6 +558,8 @@ def create(db: Session, user: User, data: dict, *, ip: str | None) -> Invoice:
         db.add(InvoiceItem(invoice_id=inv.id, position=pos, **ln))
     db.flush()
 
+    if move_from is not None:
+        return inv  # v2.86: move_business() logs and notifies
     log_activity(db, actor_id=user.id, action="billing.invoice_created", entity_type="invoice", entity_id=inv.id,
                  details={"invoice_no": inv.invoice_no, "business": BUSINESSES[business], "customer": name,
                           "order": order.order_code if order else None, "grand_total": str(inv.grand_total),
@@ -624,6 +641,8 @@ def edit(db: Session, user: User, inv_id: int, data: dict, reason: str, *, ip: s
     reason = (reason or "").strip()
     if len(reason) < 3:
         raise ServiceError("Write why the bill is being changed.", field="reason")
+    if data.get("business") and data["business"] != inv.business:  # v2.86
+        return move_business(db, user, inv, order, data, reason, ip=ip)
     p = db.get(BillingProfile, inv.business)
 
     name = (data.get("customer_name") or "").strip()
@@ -690,6 +709,47 @@ def edit(db: Session, user: User, inv_id: int, data: dict, reason: str, *, ip: s
            body=f"{user.full_name}: {reason}" + (f" (was ₹{old_total:,})" if old_total != inv.grand_total else ""),
            actor_id=user.id, for_admin=True, link=f"/admin/bills/{inv.id}")
     return inv
+
+
+def move_business(db: Session, user: User, inv: Invoice, order: SalesOrder | None, data: dict, reason: str,
+                  *, ip: str | None) -> Invoice:
+    """v2.86 (Boss, 22 Dec 2026): a bill moved to another business. A bill's number and business are locked
+    (GST), so the old bill is cancelled ("Moved to …") and a new one is made in the other business's series,
+    with the same order and whatever else was changed in the same edit. Both point to each other."""
+    new_business = data["business"]
+    if new_business not in BUSINESSES:
+        raise ServiceError("Choose a business.", field="business")
+    p = db.get(BillingProfile, new_business)
+    if p is None or not p.is_active:
+        raise ServiceError(f"{BUSINESSES[new_business]}'s billing details aren't set up yet. The Boss can add them in "
+                           "Settings → Billing businesses.", field="business")
+    old_no = inv.invoice_no
+    inv.status, inv.cancelled_at, inv.cancelled_by_id = "cancelled", utcnow(), user.id
+    inv.cancel_reason = f"Moved to {BUSINESSES[new_business]}: {reason}"[:1000]
+    db.flush()
+    new = create(db, user, {**data, "business": new_business, "order_id": inv.order_id,
+                            "invoice_date": data.get("invoice_date") or inv.invoice_date}, ip=ip, move_from=inv)
+    req = _approved_request(db, user, inv) if is_dispatched(order) and not is_boss(user) else None
+    if req is not None:
+        req.status, req.used_at = "used", utcnow()
+    log_activity(db, actor_id=user.id, action="billing.invoice_moved", entity_type="invoice", entity_id=new.id,
+                 details={"from": old_no, "to": new.invoice_no, "from_business": BUSINESSES[inv.business],
+                          "to_business": BUSINESSES[new_business], "reason": reason,
+                          "old_total": str(inv.grand_total), "new_total": str(new.grand_total)}, ip_address=ip)
+    if order is not None:
+        order_svc._event(db, order, user, "order.bill_cancelled", ip=ip,
+                         remarks=f"Bill {old_no} moved to {BUSINESSES[new_business]} as {new.invoice_no}: {reason}",
+                         details={"invoice_no": old_no, "replaced_by": new.invoice_no})
+        order_svc._event(db, order, user, "order.billed", ip=ip,
+                         details={"invoice_no": new.invoice_no, "amount": str(new.grand_total), "replaces": old_no})
+    who = [i for i in active_admin_ids(db) if i != user.id]
+    notify(db, who, type="billing.edited", title=f"Bill {old_no} moved to {BUSINESSES[new_business]} → {new.invoice_no}",
+           body=f"{user.full_name}: {reason}", actor_id=user.id, for_admin=True, link=f"/admin/bills/{new.id}")
+    if inv.created_by_id != user.id:
+        notify(db, [inv.created_by_id], type="billing.cancelled",
+               title=f"Bill {old_no} moved to {BUSINESSES[new_business]} as {new.invoice_no}", body=reason,
+               actor_id=user.id, link=f"/employee/bills/{new.id}")
+    return new
 
 
 def request_edit(db: Session, user: User, inv_id: int, reason: str) -> BillEditRequest:
@@ -830,6 +890,19 @@ def unbilled_orders(db: Session, user: User) -> list[SalesOrder]:
     return list(db.scalars(stmt.order_by(SalesOrder.created_at.desc()).limit(50)))
 
 
+def _move_links(inv: Invoice) -> dict:
+    """v2.86: "Replaces" / "Replaced by" when a bill was moved to another business."""
+    from sqlalchemy.orm import object_session
+
+    db = object_session(inv)
+    if db is None or inv.id is None:
+        return {"replaces": None, "replaced_by": None}
+    rep = db.get(Invoice, inv.replaces_id) if inv.replaces_id else None
+    by = db.scalar(select(Invoice).where(Invoice.replaces_id == inv.id).order_by(Invoice.id.desc()))
+    return {"replaces": {"id": rep.id, "invoice_no": rep.invoice_no} if rep else None,
+            "replaced_by": {"id": by.id, "invoice_no": by.invoice_no} if by else None}
+
+
 def invoice_out(inv: Invoice, order_code: str | None = None) -> dict:
     return {
         "id": inv.id, "invoice_no": inv.invoice_no, "business": inv.business, "business_label": BUSINESSES[inv.business],
@@ -842,6 +915,7 @@ def invoice_out(inv: Invoice, order_code: str | None = None) -> dict:
         "igst_total": inv.igst_total, "round_off": inv.round_off, "grand_total": inv.grand_total,
         "amount_in_words": inv.amount_in_words, "notes": inv.notes, "status": inv.status,
         "cancelled_at": inv.cancelled_at, "cancel_reason": inv.cancel_reason,
+        **_move_links(inv),  # v2.86
         "cancelled_by": inv.cancelled_by.full_name if inv.cancelled_by_id and inv.cancelled_by else None,
         "created_by": inv.created_by.full_name if inv.created_by else None, "created_at": inv.created_at,
         "items": [{"description": it.description, "hsn": it.hsn, "quantity": it.quantity, "unit": it.unit, "rate": it.rate,

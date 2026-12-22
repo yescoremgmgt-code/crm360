@@ -98,6 +98,7 @@ class SalesOrder(Base):
 
     delivery_date: Mapped[date | None] = mapped_column(Date)
     delivery_mode: Mapped[str | None] = mapped_column(String(40))
+    delivery_charges: Mapped[str | None] = mapped_column(String(20))  # v2.85: 50_off | 100_off | client_side
     delivery_instructions: Mapped[str | None] = mapped_column(Text)
     special_instructions: Mapped[str | None] = mapped_column(Text)
     # v2.8: old (backlog) orders and amounts

@@ -1,6 +1,6 @@
 "use client";
 
-import { History } from "lucide-react";
+import { History, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
@@ -14,6 +14,7 @@ import {
   emptyItem, itemAmount, itemFromApi, itemsPayload, itemsTaxTotals, itemsTotal, ProductItems, rupees, type ItemDraft,
 } from "@/components/orders/ProductItems";
 import {
+  DELIVERY_CHARGES,
   ordersService,
   type CustomerHit,
   type Order,
@@ -30,8 +31,15 @@ const TEXT_FIELDS = [
   "billing_address", "shipping_address", "city", "state", "pincode", "gstin",
   "design_type", "design_requirements",
   "reference_order_code", "delivery_mode", "delivery_instructions", "special_instructions", "priority",
+  "delivery_charges", // v2.85
   "amount_total", "advance", "tax_mode",
 ] as const;
+
+// v2.85: taken off the form — an older order's text still shows (editable, with Remove)
+const OLD_NOTE_FIELDS: ["design_requirements" | "delivery_instructions" | "special_instructions", string][] = [
+  ["design_requirements", "Design requirements"], ["delivery_instructions", "Delivery instructions"],
+  ["special_instructions", "Special instructions"],
+];
 
 // v2.54: what a Repeat Order carries over from the earlier order (never its products, prices or payments)
 const CLIENT_FIELDS = [
@@ -371,29 +379,11 @@ export function OrderForm({
         {digital ? (
           <DigitalItems items={items} onChange={changeItems} errors={fieldErrors.items} taxMode={taxMode} />
         ) : (
-          <ProductItems items={items} onChange={changeItems} errors={fieldErrors.items} gst taxMode={taxMode} calculator />
+          <ProductItems items={items} onChange={changeItems} errors={fieldErrors.items} gst taxMode={taxMode} calculator hideDetails />
         )}
       </Section>
 
-      {!digital && (
-      <Section title="Design">
-        <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
-          <SelectField
-            label="Design"
-            name="design_type"
-            value={String(s.design_type)}
-            onChange={set("design_type")}
-            options={[
-              { value: "new_design", label: "New design" },
-              { value: "customer_artwork", label: "Customer gives artwork" },
-              { value: "repeat_order", label: "Repeat of an earlier order" },
-            ]}
-          />
-          <Field label="Earlier order ID (for repeats)" placeholder="SO-0012" voice={false} {...text("reference_order_code")} maxLength={20} />
-          <TextAreaField label="Design requirements" placeholder="Text, logo, colours, references…" {...text("design_requirements")} maxLength={5000} className="sm:col-span-2" />
-        </div>
-      </Section>
-      )}
+      {/* v2.85 (Boss, 21 Dec 2026): Design section removed (design type stays "new design", or "repeat" for a repeat order) */}
 
       <Section title="Amount">
         <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
@@ -423,25 +413,30 @@ export function OrderForm({
       </Section>
 
       {!digital && (
-      <Section title="Delivery & priority">
+      <Section title="Delivery">
+        {/* v2.85: priority, delivery instructions and special instructions removed; delivery charges added */}
         <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
-          <SelectField
-            label="Priority"
-            name="priority"
-            value={String(s.priority)}
-            onChange={set("priority")}
-            options={[
-              { value: "normal", label: "Normal" },
-              { value: "high", label: "High" },
-              { value: "urgent", label: "Urgent" },
-            ]}
-          />
           <Field label="Delivery mode" list="ct360-delivery" placeholder="Courier, transport, pickup…" {...text("delivery_mode")} maxLength={40} />
           <datalist id="ct360-delivery">
             {["Courier", "Transport", "Self pickup", "Own delivery"].map((p) => <option key={p} value={p} />)}
           </datalist>
-          <TextAreaField label="Delivery instructions" {...text("delivery_instructions")} maxLength={2000} />
-          <TextAreaField label="Special instructions" {...text("special_instructions")} maxLength={5000} className="sm:col-span-2" />
+          <SelectField
+            label="Delivery charges"
+            name="delivery_charges"
+            value={String(s.delivery_charges ?? "")}
+            onChange={set("delivery_charges")}
+            options={[{ value: "", label: "Choose… (needed before the bill)" }, ...DELIVERY_CHARGES.map(([value, label]) => ({ value, label }))]}
+          />
+          {OLD_NOTE_FIELDS.filter(([k]) => String(s[k] ?? "").trim() !== "").map(([k, label]) => (
+            <div key={k} className="flex items-end gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 sm:col-span-2">
+              <div className="min-w-0 flex-1"><TextAreaField label={`${label} (old field — printed on the PDF)`} {...text(k)} maxLength={5000} /></div>
+              <button type="button" onClick={() => set(k)("")}
+                className="mb-0.5 inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-2 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:bg-red-50"
+                aria-label={`Remove ${label}`}>
+                <X className="h-3.5 w-3.5" aria-hidden /> Remove
+              </button>
+            </div>
+          ))}
         </div>
       </Section>
       )}

@@ -88,7 +88,7 @@ def _out(db, user: User, o: SalesOrder) -> OrderOut:
         "customer_alt_phone", "customer_email", "billing_address", "shipping_address", "state", "pincode", "gstin",
         "product_details", "finished_size", "paper_type", "gsm", "paper_size", "printing_colours", "printing_sides",
         "lamination", "lamination_sides", "finishing", "file_options", "design_type", "design_requirements",
-        "reference_order_code", "delivery_mode", "delivery_instructions", "special_instructions", "submit_count",
+        "reference_order_code", "delivery_mode", "delivery_charges", "delivery_instructions", "special_instructions", "submit_count",
         "management_rejections", "was_modified", "reviewed_at", "review_remarks", "designer_assigned_at",
         "cancelled_at", "cancel_reason", "last_call_at", "next_callback_at", "extra_attempts_granted",
         "extra_attempts_used", "approved_version_id", "design_approved_at", "sales_reviewed_at", "sales_review_remarks",

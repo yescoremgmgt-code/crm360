@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { Alert, Badge, Button, Card, cx, Field, PageHeader, SelectField, Spinner, TextAreaField } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
+import { DELIVERY_CHARGES } from "@/services/orders";
 import { billsService, rupees, type TotalDiscount, type BillIn, type BillMeta, type BillPreview } from "@/services/bills";
 
 interface Line {
@@ -30,8 +31,11 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
   const [orderCode, setOrderCode] = useState<string | null>(null);
   const [existing, setExisting] = useState<{ id: number; invoice_no: string } | null>(null);
   const [blocked, setBlocked] = useState<string | null>(null);
+  const [needDc, setNeedDc] = useState(false); // v2.85
+  const [dc, setDc] = useState("");
   const [paidInfo, setPaidInfo] = useState<{ amount: number; received: number; balance: number } | null>(null); // v2.54
   const [business, setBusiness] = useState("yes_print");
+  const [origBusiness, setOrigBusiness] = useState<string | null>(null); // v2.86: editing — the bill's own business
   const [date, setDate] = useState("");
   const [c, setC] = useState({ name: "", company: "", address: "", gstin: "", phone: "", state: "", ship: "" });
   const [lines, setLines] = useState<Line[]>([blank()]);
@@ -63,6 +67,7 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           setEditing({ no: b.invoice_no, why: b.edit_info && !b.edit_info.edit.can_edit ? (b.edit_info.edit.why ?? "Not allowed.") : null });
           setOrderCode(b.order_code);
           setBusiness(b.business);
+          setOrigBusiness(b.business);
           setDate(b.invoice_date);
           setC({
             name: b.customer_name, company: b.customer_company ?? "", address: b.customer_address ?? "",
@@ -82,6 +87,7 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           setOrderCode(d.order_code);
           setExisting(d.existing);
           setBlocked(d.blocked ?? null);
+          setNeedDc(!!d.needs_delivery_charges);
           if (d.order_amount != null && d.balance != null && Number(d.balance) > 0) {
             setPaidInfo({ amount: Number(d.order_amount), received: Number(d.received ?? 0), balance: Number(d.balance) });
           }
@@ -162,21 +168,28 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
   }
 
   async function submit() {
+    if (!editId && needDc && !dc) { setError("Choose the Delivery charges first (box at the top)."); return; }
     setBusy(true);
     setError(null);
     try {
       if (editId) {
-        await billsService.edit(editId, {
+        const moving = !!origBusiness && business !== origBusiness;
+        if (moving && !window.confirm(`Cancel bill ${editing?.no ?? ""} and make a new bill under ${meta?.businesses.find((b) => b.key === business)?.label ?? business}?`)) {
+          setBusy(false);
+          return;
+        }
+        const r = await billsService.edit(editId, {
           invoice_date: date || null, customer_name: c.name.trim(), customer_company: c.company || null,
           customer_address: c.address || null, customer_gstin: c.gstin || null, customer_phone: c.phone || null,
           customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items, reason: reason.trim(),
-          total_discount: totalDiscount,
+          total_discount: totalDiscount, business: moving ? business : null,
         });
-        router.push(`${base}/bills/${editId}`);
+        router.push(`${base}/bills/${r.id}`); // v2.86: a moved bill opens the new one
         return;
       }
       const r = await billsService.create({
-        business, order_id: orderId, invoice_date: date || null, customer_name: c.name.trim(),
+        business, order_id: orderId, delivery_charges: needDc ? dc || null : null,
+        invoice_date: date || null, customer_name: c.name.trim(),
         customer_company: c.company || null, customer_address: c.address || null, customer_gstin: c.gstin || null,
         customer_phone: c.phone || null, customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items,
         total_discount: totalDiscount,
@@ -208,6 +221,15 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
       {blocked && !existing && (
         <div className="mb-4">
           <Alert tone="amber">{blocked}</Alert>
+        </div>
+      )}
+      {!blocked && !existing && needDc && !editing && (
+        <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+          <p className="mb-2 text-sm text-amber-900">This order has no <b>Delivery charges</b> yet — choose them to make the bill (saved on the order).</p>
+          <div className="max-w-xs">
+            <SelectField label="Delivery charges *" name="delivery_charges" value={dc} onChange={setDc}
+              options={[{ value: "", label: "Choose…" }, ...DELIVERY_CHARGES.map(([value, label]) => ({ value, label }))]} />
+          </div>
         </div>
       )}
       {!blocked && !existing && paidInfo && (
@@ -242,10 +264,18 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
                   if (p && !orderId) setLines((ls) => ls.map((l) => ({ ...l, hsn: l.hsn || p.default_hsn || "", gst_rate: String(p.default_gst ?? l.gst_rate) })));
                 }}
                 options={meta.businesses.filter((b) => b.key !== "other" || b.profile).map((b) => ({ value: b.key, label: b.label + (b.profile ? "" : " — not set up") }))}
-                disabled={!!editId}
               />
               <Field label="Bill date" name="bill-date" type="date" value={date} max={meta.today} onChange={(e) => setDate(e.target.value)} />
             </div>
+            {editId && origBusiness && business !== origBusiness && (
+              <div className="mt-3">
+                <Alert tone="amber">
+                  Moving this bill to <b>{meta.businesses.find((b) => b.key === business)?.label}</b>: bill {editing?.no} will be
+                  <b> cancelled</b> (&ldquo;Moved to …&rdquo;) and a <b>new bill</b> made with {meta.businesses.find((b) => b.key === business)?.label}&apos;s
+                  next number, GSTIN and bank details — same customer, products and order. The reason below is saved on both.
+                </Alert>
+              </div>
+            )}
             {!ready ? (
               <div className="mt-3">
                 <Alert tone="amber">

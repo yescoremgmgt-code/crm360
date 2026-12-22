@@ -70,6 +70,7 @@ export interface OrderFields {
   reference_order_code?: string | null;
   delivery_date?: string | null;
   delivery_mode?: string | null;
+  delivery_charges?: string | null; // v2.85
   delivery_instructions?: string | null;
   special_instructions?: string | null;
 }
@@ -706,6 +707,28 @@ export const FILE_OPTIONS: [string, string][] = [
   ["left_attach_pocket", "Left attach pocket"],
   ["right_attach_pocket", "Right attach pocket"],
 ];
+
+/** v2.85 (Boss, 21 Dec 2026): left + right shows as "Both pocket" / "Both attach pocket". */
+export const BOTH_POCKETS: [string, string, string][] = [
+  ["left_pocket", "right_pocket", "Both pocket"],
+  ["left_attach_pocket", "right_attach_pocket", "Both attach pocket"],
+];
+export function fileOptionLabels(keys: string[] | null | undefined): string[] {
+  const ks = keys ?? [];
+  const both = BOTH_POCKETS.filter(([l, r]) => ks.includes(l) && ks.includes(r));
+  const skip = new Set(both.flatMap(([l, r]) => [l, r]));
+  const out: string[] = [];
+  for (const [k, label] of FILE_OPTIONS) {
+    if (!ks.includes(k)) continue;
+    const b = both.find(([l]) => l === k);
+    if (b) out.push(b[2]);
+    else if (!skip.has(k)) out.push(label);
+  }
+  return out;
+}
+
+// v2.85: delivery charges on a printing order (needed before billing)
+export const DELIVERY_CHARGES: [string, string][] = [["50_off", "50% OFF"], ["100_off", "100% OFF"], ["client_side", "Client side"]];
 
 // ----------------------------------------------------------------------------- Phase O4: packaging & dispatch
 

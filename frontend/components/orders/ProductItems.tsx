@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { FileCoverCalculator, type CalcStart } from "@/components/rates/FileCoverCalculator";
 import { Button, Field, Modal, SelectField, TextAreaField } from "@/components/ui";
-import { FILE_OPTIONS, type OrderItem, type TaxMode } from "@/services/orders";
+import { BOTH_POCKETS, FILE_OPTIONS, fileOptionLabels, type OrderItem, type TaxMode } from "@/services/orders";
 import { productListService } from "@/services/productList";
 
 /** v2.12: the products of a sales order or an estimate — edited as text, sent as numbers. */
@@ -162,6 +162,7 @@ export function ProductItems({
   gst = false,
   taxMode,
   calculator = false,
+  hideDetails = false,
 }: {
   items: ItemDraft[];
   onChange: (items: ItemDraft[]) => void;
@@ -172,6 +173,8 @@ export function ProductItems({
   /** v2.14: sales orders — GST 5% / 18% per product, worked out with the order's tax mode. */
   gst?: boolean;
   taxMode?: TaxMode | null;
+  /** v2.85: sales orders don't ask for "Product details" (an old value still shows, with Remove) */
+  hideDetails?: boolean;
   /** v2.15: show the file cover rate calculator on each product */
   calculator?: boolean;
 }) {
@@ -258,7 +261,18 @@ export function ProductItems({
                     options={UNITS.map((u) => ({ value: u, label: u }))} />
                 </div>
               </div>
-              <TextAreaField label="Product details" {...txt("product_details")} rows={2} maxLength={5000} className="sm:col-span-2" />
+              {!hideDetails ? (
+                <TextAreaField label="Product details" {...txt("product_details")} rows={2} maxLength={5000} className="sm:col-span-2" />
+              ) : it.product_details.trim() !== "" && (
+                <div className="flex items-end gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 sm:col-span-2">
+                  <div className="min-w-0 flex-1"><TextAreaField label="Product details (old field — printed on the PDF)" {...txt("product_details")} rows={2} maxLength={5000} /></div>
+                  <button type="button" onClick={() => update(i, { product_details: "" })}
+                    className="mb-0.5 inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-2 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:bg-red-50"
+                    aria-label="Remove product details">
+                    <X className="h-3.5 w-3.5" aria-hidden /> Remove
+                  </button>
+                </div>
+              )}
               {/* v2.42: paper type, paper size and other finishing removed from the form (old values are kept).
                   v2.52.1: an old value still prints on the PDF, so it shows here — editable, with ✕ to remove it */}
               {OLD_FIELDS.some(([k]) => it[k].trim() !== "") && (
@@ -277,12 +291,12 @@ export function ProductItems({
                 </div>
               )}
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Finished size" placeholder="e.g. 9 × 12 in" {...txt("finished_size")} maxLength={80} />
+                <Field label="Size" placeholder="e.g. 9 × 12 in" {...txt("finished_size")} maxLength={80} />
                 <Field label="GSM" {...txt("gsm")} maxLength={20} />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <Field label="Printing colours" placeholder="e.g. 4 colour" {...txt("printing_colours")} maxLength={40} />
-                <SelectField label="Sides" name={name("printing_sides")} value={it.printing_sides}
+                <SelectField label="Printing sides" name={name("printing_sides")} value={it.printing_sides}
                   onChange={(v) => update(i, { printing_sides: v })}
                   options={[{ value: "", label: "—" }, { value: "Single side", label: "Single side" }, { value: "Both sides", label: "Both sides" }]} />
               </div>
@@ -301,6 +315,21 @@ export function ProductItems({
                 <fieldset className="sm:col-span-2">
                   <legend className="mb-1.5 text-sm font-medium text-slate-700">File cover options</legend>
                   <div className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
+                    {/* v2.85: "Both" ticks / unticks left and right together; it shows ticked when both are */}
+                    {BOTH_POCKETS.map(([l, r, label]) => {
+                      const on = it.file_options.includes(l) && it.file_options.includes(r);
+                      return (
+                        <label key={label} className="flex items-center gap-2 text-sm font-medium text-slate-800">
+                          <input type="checkbox" className="h-4 w-4 rounded border-slate-300" checked={on}
+                            onChange={(e) => update(i, {
+                              file_options: e.target.checked
+                                ? [...it.file_options.filter((x) => x !== l && x !== r), l, r]
+                                : it.file_options.filter((x) => x !== l && x !== r),
+                            })} />
+                          {label}
+                        </label>
+                      );
+                    })}
                     {FILE_OPTIONS.map(([key, label]) => (
                       <label key={key} className="flex items-center gap-2 text-sm text-slate-700">
                         <input
@@ -433,11 +462,10 @@ function IconBtn({ label, onClick, danger, children }: { label: string; onClick:
 
 /** Read-only list of products (order page and estimate page). */
 export function ProductList({ items, showMoney = true }: { items: OrderItem[]; showMoney?: boolean }) {
-  const opts = Object.fromEntries(FILE_OPTIONS);
   return (
     <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
       {items.map((it, i) => {
-        const files = (it.file_options ?? []).map((k) => opts[k] ?? k).join(", ");
+        const files = fileOptionLabels(it.file_options).join(", "); // v2.85: "Both pocket"
         // v2.65: each detail on its own labelled line
         const printing = [it.printing_colours, it.printing_sides].filter(Boolean).join(", ");
         const lam = it.lamination && hasLamination(it.lamination)

@@ -54,6 +54,7 @@ class Invoice(Base):
     seq: Mapped[int] = mapped_column(Integer, nullable=False)
     invoice_date: Mapped[date] = mapped_column(Date, nullable=False)
     order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="RESTRICT"))
+    replaces_id: Mapped[int | None] = mapped_column(BigInteger)  # v2.86: made by moving that bill to this business
     seller: Mapped[dict] = mapped_column(JSONB, nullable=False)
     customer_name: Mapped[str] = mapped_column(String(200), nullable=False)
     customer_company: Mapped[str | None] = mapped_column(String(200))
