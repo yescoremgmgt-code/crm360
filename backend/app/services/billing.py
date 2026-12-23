@@ -475,6 +475,20 @@ def compute(items: list[dict], intra: bool) -> tuple[list[dict], dict]:
                    "round_off": grand - exact, "grand_total": grand}
 
 
+BILL_TYPES = {"printing": "Printing", "digital": "Digital Marketing"}
+
+
+def _bill_type(order: SalesOrder | None, data: dict, business: str, move_from: Invoice | None) -> str:
+    """v2.88 (Boss, 23 Dec 2026): a bill from an order takes the order's type; a direct bill is chosen
+    (Printing or Digital Marketing — any business)."""
+    if order is not None:
+        return "digital" if getattr(order, "order_type", "printing") == "digital" else "printing"
+    t = data.get("bill_type") or (move_from.bill_type if move_from is not None else None)
+    if t in BILL_TYPES:
+        return t
+    return "digital" if business == "yce_network" else "printing"
+
+
 def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: Invoice | None = None) -> Invoice:
     if not can_make_bills(user) and move_from is None:
         raise ForbiddenError("Only salespeople, management and the Boss can make bills.")
@@ -539,6 +553,7 @@ def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: In
     inv = Invoice(
         invoice_no=str(seq), business=business, fy=fy, seq=seq, invoice_date=inv_date,
         order_id=order.id if order else None, replaces_id=move_from.id if move_from else None,
+        bill_type=_bill_type(order, data, business, move_from),
         seller={**{k: (str(v) if isinstance(v, Decimal) else v) for k, v in profile_out(p).items()},
                 "discount_on_total": True},  # v2.74: the bill shows one discount on the total (no per-line column)
         customer_name=name[:200], customer_company=(data.get("customer_company") or "").strip()[:200] or None,
@@ -625,7 +640,7 @@ def edit_rule(db: Session, user: User, inv: Invoice, order: SalesOrder | None) -
     return out
 
 
-def _snapshot(inv: Invoice) -> dict:
+def _snapshot(inv: Invoice) -> dict:  # v2.88: includes bill_type
     d = invoice_out(inv)
     return {k: (str(v) if isinstance(v, (Decimal, date, datetime)) else v) for k, v in d.items() if k != "items"} | {
         "items": [{k: (str(v) if isinstance(v, Decimal) else v) for k, v in it.items()} for it in d["items"]]}
@@ -689,6 +704,8 @@ def edit(db: Session, user: User, inv_id: int, data: dict, reason: str, *, ip: s
         setattr(inv, k, v)
     inv.amount_in_words = amount_in_words(tot["grand_total"])
     inv.notes = (data.get("notes") or "").strip()[:2000] or None
+    if data.get("bill_type") in BILL_TYPES and inv.order_id is None:  # v2.88: an order's bill follows the order
+        inv.bill_type = data["bill_type"]
     inv.version += 1
     inv.edited_at, inv.edited_by_id = utcnow(), user.id
     for it in list(inv.items):
@@ -856,7 +873,7 @@ def get(db: Session, user: User, inv_id: int) -> Invoice:
 
 
 def listing(db: Session, user: User, *, q: str | None, business: str | None, start: date | None, end: date | None,
-            status: str | None, page: int, page_size: int) -> tuple[list[Invoice], int]:
+            status: str | None, page: int, page_size: int, bill_type: str | None = None) -> tuple[list[Invoice], int]:
     from sqlalchemy import func
 
     stmt = select(Invoice)
@@ -871,6 +888,8 @@ def listing(db: Session, user: User, *, q: str | None, business: str | None, sta
         stmt = stmt.where(Invoice.invoice_date >= start)
     if end:
         stmt = stmt.where(Invoice.invoice_date <= end)
+    if bill_type in BILL_TYPES:  # v2.88
+        stmt = stmt.where(Invoice.bill_type == bill_type)
     if q:
         like = f"%{q.strip()}%"
         stmt = stmt.where(or_(Invoice.invoice_no.ilike(like), Invoice.old_invoice_no.ilike(like),
@@ -909,6 +928,7 @@ def _move_links(inv: Invoice) -> dict:
 def invoice_out(inv: Invoice, order_code: str | None = None) -> dict:
     return {
         "id": inv.id, "invoice_no": inv.invoice_no, "old_invoice_no": getattr(inv, "old_invoice_no", None),
+        "bill_type": inv.bill_type, "bill_type_label": BILL_TYPES.get(inv.bill_type, "Printing"),
         "business": inv.business, "business_label": BUSINESSES[inv.business],
         "invoice_date": inv.invoice_date, "order_id": inv.order_id, "order_code": order_code, "seller": inv.seller,
         "customer_name": inv.customer_name, "customer_company": inv.customer_company,

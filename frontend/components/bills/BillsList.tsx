@@ -18,6 +18,7 @@ export function BillsList({ base }: { base: string }) {
   const [q, setQ] = useState("");
   const [business, setBusiness] = useState("");
   const [status, setStatus] = useState("");
+  const [btype, setBtype] = useState(""); // v2.88
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -27,12 +28,12 @@ export function BillsList({ base }: { base: string }) {
   }, []);
   useEffect(() => {
     const t = setTimeout(() => {
-      billsService.list({ q, business, status, start, end, page })
+      billsService.list({ q, business, status, start, end, page, bill_type: btype })
         .then((r) => { setRows(r.items); setTotal(r.total); setError(null); })
         .catch((e) => setError(errorMessage(e)));
     }, 250);
     return () => clearTimeout(t);
-  }, [q, business, status, start, end, page]);
+  }, [q, business, status, start, end, page, btype]);
 
   const shownTotal = (rows ?? []).filter((r) => r.status === "issued").reduce((a, r) => a + Number(r.grand_total), 0);
 
@@ -47,10 +48,12 @@ export function BillsList({ base }: { base: string }) {
       />
       <UnbilledBox />
       <Card className="mb-4 p-4">
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
           <Field label="Search" name="bq" placeholder="Bill no (new or old), customer, GSTIN" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} />
           <SelectField label="Business" name="bb" value={business} onChange={(v) => { setBusiness(v); setPage(1); }}
             options={[{ value: "", label: "All" }, ...(meta?.businesses ?? []).map((b) => ({ value: b.key, label: b.label }))]} />
+          <SelectField label="Type" name="bty" value={btype} onChange={(v) => { setBtype(v); setPage(1); }}
+            options={[{ value: "", label: "All" }, { value: "printing", label: "Printing" }, { value: "digital", label: "Digital Marketing" }]} />
           <SelectField label="Status" name="bs" value={status} onChange={(v) => { setStatus(v); setPage(1); }}
             options={[{ value: "", label: "All" }, { value: "issued", label: "Issued" }, { value: "cancelled", label: "Cancelled" }]} />
           <Field label="From" name="bf" type="date" value={start} onChange={(e) => { setStart(e.target.value); setPage(1); }} />
@@ -70,7 +73,7 @@ export function BillsList({ base }: { base: string }) {
                 <th className="px-4 py-2">Bill no</th>
                 <th className="px-4 py-2">Date</th>
                 <th className="px-4 py-2">Customer</th>
-                <th className="px-4 py-2">Business</th>
+                <th className="px-4 py-2">Business · type</th>
                 <th className="px-4 py-2">Order</th>
                 <th className="px-4 py-2 text-right">Amount</th>
                 <th className="px-4 py-2">Status</th>
@@ -83,7 +86,8 @@ export function BillsList({ base }: { base: string }) {
                     {r.old_invoice_no && <span className="block text-[11px] text-slate-400">was {r.old_invoice_no}</span>}</td>
                   <td className="px-4 py-2 whitespace-nowrap">{formatDate(r.invoice_date)}</td>
                   <td className="px-4 py-2">{r.customer_company || r.customer_name}</td>
-                  <td className="px-4 py-2">{r.business_label}</td>
+                  <td className="px-4 py-2">{r.business_label}
+                    <span className={`block text-[11px] ${r.bill_type === "digital" ? "text-violet-600" : "text-slate-400"}`}>{r.bill_type === "digital" ? "Digital Marketing" : "Printing"}</span></td>
                   <td className="px-4 py-2">{r.order_id ? <Link href={`${base}/orders/${r.order_id}`} className="font-mono text-xs text-navy-700 hover:underline">{r.order_code}</Link> : "—"}</td>
                   <td className={`px-4 py-2 text-right tabular-nums ${r.status === "cancelled" ? "text-slate-400 line-through" : ""}`}>{rupees(r.grand_total)}</td>
                   <td className="px-4 py-2"><Badge tone={r.status === "issued" ? "green" : "red"}>{r.status === "issued" ? "Issued" : "Cancelled"}</Badge></td>

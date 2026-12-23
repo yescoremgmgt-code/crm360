@@ -134,6 +134,7 @@ export function BillView({ id, base }: { id: number; base: string }) {
           </Alert>
         </div>
       )}
+      <p className="mb-2 print:hidden"><span className={`inline-flex rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${bill.bill_type === "digital" ? "bg-violet-50 text-violet-700 ring-violet-600/20" : "bg-slate-100 text-slate-600 ring-slate-500/20"}`}>{bill.bill_type_label ?? "Printing"}</span></p>
       {bill.old_invoice_no && (
         <p className="mb-3 text-sm text-slate-500 print:hidden">Earlier no. <span className="font-medium text-slate-700">{bill.old_invoice_no}</span> (bills were renumbered on 22 Dec 2026)</p>
       )}

@@ -9,6 +9,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { Alert, Badge, Button, Card, cx, Field, PageHeader, SelectField, Spinner, TextAreaField } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { DELIVERY_CHARGES } from "@/services/orders";
+import { dmService, type DmServices } from "@/services/productList";
 import { billsService, rupees, type TotalDiscount, type BillIn, type BillMeta, type BillPreview } from "@/services/bills";
 
 interface Line {
@@ -35,7 +36,11 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
   const [dc, setDc] = useState("");
   const [paidInfo, setPaidInfo] = useState<{ amount: number; received: number; balance: number } | null>(null); // v2.54
   const [business, setBusiness] = useState("yes_print");
-  const [origBusiness, setOrigBusiness] = useState<string | null>(null); // v2.86: editing — the bill's own business
+  const [origBusiness, setOrigBusiness] = useState<string | null>(null);
+  // v2.88 (Boss, 23 Dec 2026): a direct bill is for Printing or Digital Marketing (any business)
+  const [billType, setBillType] = useState<"printing" | "digital">("printing");
+  const [hasOrder, setHasOrder] = useState(false);
+  const [dmList, setDmList] = useState<DmServices | null>(null); // v2.86: editing — the bill's own business
   const [date, setDate] = useState("");
   const [c, setC] = useState({ name: "", company: "", address: "", gstin: "", phone: "", state: "", ship: "" });
   const [lines, setLines] = useState<Line[]>([blank()]);
@@ -68,6 +73,8 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           setOrderCode(b.order_code);
           setBusiness(b.business);
           setOrigBusiness(b.business);
+          setBillType(b.bill_type === "digital" ? "digital" : "printing");
+          setHasOrder(!!b.order_id);
           setDate(b.invoice_date);
           setC({
             name: b.customer_name, company: b.customer_company ?? "", address: b.customer_address ?? "",
@@ -97,6 +104,8 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
             gstin: d.customer_gstin ?? "", phone: d.customer_phone ?? "", state: d.customer_state ?? "",
             ship: d.ship_to && d.ship_to !== d.customer_address ? d.ship_to : "",
           });
+          setHasOrder(true);
+          setBillType(d.order_type === "digital" ? "digital" : "printing");
           setLines(d.items.map((i) => ({
             description: i.description, hsn: i.hsn ?? "", quantity: String(i.quantity), unit: i.unit,
             rate: i.rate === null ? "" : String(i.rate), discount: "", gst_rate: String(i.gst_rate),
@@ -113,6 +122,25 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
       }
     })();
   }, [orderId, editId]);
+
+  useEffect(() => {
+    if (billType !== "digital" || dmList) return;
+    dmService.services().then(setDmList).catch(() => setDmList({ fixed: [], packages: [] })); // not everyone may see it
+  }, [billType, dmList]);
+  const pickType = (t: "printing" | "digital") => {
+    setBillType(t);
+    if (editId) return; // editing: only the tag changes
+    const b = t === "digital" ? "yce_network" : "yes_print";
+    setBusiness(b);
+    const p = meta?.businesses.find((x) => x.key === b)?.profile;
+    const unit = t === "digital" ? "service" : "pcs";
+    setLines((ls) => ls.map((l) => (l.description.trim() || l.rate ? { ...l, unit: l.unit === "pcs" || l.unit === "service" ? unit : l.unit }
+      : { ...blank(p?.default_hsn ?? "", String(p?.default_gst ?? 18)), unit })));
+  };
+  const addService = (name: string, price?: string | null) => {
+    const line = { ...blank(profile?.default_hsn ?? "", String(profile?.default_gst ?? 18)), description: name, unit: "service", rate: price ? String(Number(price)) : "" };
+    setLines((ls) => (ls.length === 1 && !ls[0].description.trim() && !ls[0].rate ? [line] : [...ls, line]));
+  };
 
   const profile = meta?.businesses.find((b) => b.key === business)?.profile ?? null;
   const ready = !!profile && profile.is_active !== false;
@@ -182,13 +210,13 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           invoice_date: date || null, customer_name: c.name.trim(), customer_company: c.company || null,
           customer_address: c.address || null, customer_gstin: c.gstin || null, customer_phone: c.phone || null,
           customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items, reason: reason.trim(),
-          total_discount: totalDiscount, business: moving ? business : null,
+          total_discount: totalDiscount, business: moving ? business : null, bill_type: hasOrder ? null : billType,
         });
         router.push(`${base}/bills/${r.id}`); // v2.86: a moved bill opens the new one
         return;
       }
       const r = await billsService.create({
-        business, order_id: orderId, delivery_charges: needDc ? dc || null : null,
+        business, order_id: orderId, delivery_charges: needDc ? dc || null : null, bill_type: orderId ? null : billType,
         invoice_date: date || null, customer_name: c.name.trim(),
         customer_company: c.company || null, customer_address: c.address || null, customer_gstin: c.gstin || null,
         customer_phone: c.phone || null, customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items,
@@ -252,6 +280,21 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
       <div className="grid gap-5 lg:grid-cols-[1fr_340px]">
         <div className="space-y-5">
           <Card className="p-5">
+            {!hasOrder && (
+              <div className="mb-4">
+                <p className="mb-1.5 text-sm font-medium text-slate-700">Bill for</p>
+                <div className="inline-flex rounded-lg bg-slate-100 p-1" role="group" aria-label="Bill for">
+                  {([["printing", "Printing"], ["digital", "Digital Marketing"]] as const).map(([k, label]) => (
+                    <button key={k} type="button" onClick={() => pickType(k)}
+                      className={cx("rounded-md px-4 py-1.5 text-sm font-medium", billType === k ? "bg-white text-navy-900 shadow-sm" : "text-slate-600 hover:text-slate-900")}>
+                      {label}
+                    </button>
+                  ))}
+                </div>
+                {billType === "digital" && !editId && <p className="mt-1 text-xs text-slate-500">YCE Network is chosen — you can switch to Yes Print below.</p>}
+              </div>
+            )}
+            {hasOrder && <p className="mb-3"><Badge tone={billType === "digital" ? "blue" : "slate"}>{billType === "digital" ? "Digital Marketing" : "Printing"} — from the order</Badge></p>}
             <h2 className="mb-3 text-base font-semibold text-slate-900">Billing from</h2>
             <div className="grid gap-3 sm:grid-cols-2">
               <SelectField
@@ -328,9 +371,26 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
               ))}
             </ol>
             {lines.length < 30 && (
-              <Button variant="secondary" className="mt-3" onClick={() => setLines((ls) => [...ls, blank(profile?.default_hsn ?? "", String(profile?.default_gst ?? 18))])}>
-                <Plus className="mr-1 h-4 w-4" aria-hidden /> Add line
-              </Button>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button variant="secondary" onClick={() => setLines((ls) => [...ls, { ...blank(profile?.default_hsn ?? "", String(profile?.default_gst ?? 18)), unit: billType === "digital" ? "service" : "pcs" }])}>
+                  <Plus className="mr-1 h-4 w-4" aria-hidden /> Add line
+                </Button>
+                {/* v2.88: Digital Marketing services (the same list as the DM sales order) */}
+                {billType === "digital" && !hasOrder && dmList && (dmList.fixed.length > 0 || dmList.packages.length > 0) && (
+                  <select value="" aria-label="Add a service"
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (!v) return;
+                      const pk = dmList.packages.find((x) => `p${x.id}` === v);
+                      addService(pk ? pk.name : v, pk?.default_price);
+                    }}
+                    className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                    <option value="">+ Add service…</option>
+                    {dmList.fixed.map((n) => <option key={n} value={n}>{n}</option>)}
+                    {dmList.packages.map((p) => <option key={p.id} value={`p${p.id}`}>{p.name}{p.default_price ? ` — ₹${Number(p.default_price).toLocaleString("en-IN")}` : ""}</option>)}
+                  </select>
+                )}
+              </div>
             )}
             <div className="mt-4">
               <TextAreaField label="Notes on the bill (optional)" name="notes" value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} maxLength={2000} />

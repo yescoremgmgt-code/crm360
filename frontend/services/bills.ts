@@ -86,6 +86,7 @@ export interface BillIn {
   business: string;
   order_id?: number | null;
   delivery_charges?: string | null; // v2.85: sets the order's delivery charges if it has none
+  bill_type?: "printing" | "digital" | null; // v2.88: direct bills
   invoice_date?: string | null;
   customer_name: string;
   customer_company?: string | null;
@@ -161,6 +162,8 @@ export interface Bill {
   cancelled_at: string | null;
   cancel_reason: string | null;
   old_invoice_no?: string | null; // v2.87: number before the renumbering
+  bill_type?: string; // v2.88
+  bill_type_label?: string;
   replaces?: { id: number; invoice_no: string } | null; // v2.86: moved from another business
   replaced_by?: { id: number; invoice_no: string } | null;
   cancelled_by: string | null;
@@ -191,6 +194,7 @@ export interface BillRow {
   id: number;
   invoice_no: string;
   old_invoice_no?: string | null; // v2.87
+  bill_type?: string; // v2.88
   business_label: string;
   invoice_date: string;
   customer_name: string;
@@ -213,7 +217,7 @@ export interface UnbilledOrder {
   created_at: string;
 }
 
-export interface BillQuery { q?: string; business?: string; start?: string; end?: string; status?: string; page?: number }
+export interface BillQuery { q?: string; business?: string; start?: string; end?: string; status?: string; page?: number; bill_type?: string }
 
 function qs(q: Record<string, unknown>): string {
   const p = new URLSearchParams();
@@ -251,7 +255,7 @@ export const billsService = {
   create: (body: BillIn) => api<{ id: number; invoice_no: string }>("/bills", { method: "POST", body }),
   get: (id: number) => api<Bill>(`/bills/${id}`),
   cancel: (id: number, reason: string) => api<Bill>(`/bills/${id}/cancel`, { method: "POST", body: { reason } }),
-  edit: (id: number, body: Omit<BillIn, "business" | "order_id"> & { reason: string; business?: string | null }) =>
+  edit: (id: number, body: Omit<BillIn, "business" | "order_id"> & { reason: string; business?: string | null; bill_type?: string | null }) =>
     api<{ id: number; invoice_no: string; version: number; moved_from?: number | null }>(`/bills/${id}`, { method: "PUT", body }),
   requestEdit: (id: number, reason: string) =>
     api<{ id: number; status: string }>(`/bills/${id}/edit-request`, { method: "POST", body: { reason } }),

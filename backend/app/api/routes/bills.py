@@ -34,6 +34,7 @@ class BillIn(BaseModel):
     business: str = Field(pattern=BUSINESS_RE)
     order_id: int | None = None
     delivery_charges: str | None = Field(default=None, pattern="^(50_off|100_off|client_side)$")  # v2.85
+    bill_type: str | None = Field(default=None, pattern="^(printing|digital)$")  # v2.88: direct bills
     invoice_date: date | None = None
     customer_name: str = Field(min_length=2, max_length=200)
     customer_company: str | None = Field(default=None, max_length=200)
@@ -341,12 +342,12 @@ def fit_total(payload: FitIn, user: CurrentUser, db: DbDep) -> dict:
 @router.get("/bills")
 def list_bills(user: CurrentUser, db: DbDep, q: str | None = None, business: str | None = None,
                start: date | None = None, end: date | None = None, status: str | None = None,
-               page: int = 1, page_size: int = 25) -> dict:
+               page: int = 1, page_size: int = 25, bill_type: str | None = None) -> dict:
     page, page_size = max(page, 1), min(max(page_size, 1), 100)
     rows, total = svc.listing(db, user, q=q, business=business, start=start, end=end, status=status, page=page,
-                              page_size=page_size)
+                              page_size=page_size, bill_type=bill_type)
     codes = {o.id: o.order_code for o in db.query(SalesOrder).filter(SalesOrder.id.in_([r.order_id for r in rows if r.order_id]))}
-    return {"items": [{"id": r.id, "invoice_no": r.invoice_no, "old_invoice_no": r.old_invoice_no, "business_label": svc.BUSINESSES[r.business],
+    return {"items": [{"id": r.id, "invoice_no": r.invoice_no, "old_invoice_no": r.old_invoice_no, "bill_type": r.bill_type, "business_label": svc.BUSINESSES[r.business],
                        "invoice_date": r.invoice_date, "customer_name": r.customer_name,
                        "customer_company": r.customer_company, "order_id": r.order_id,
                        "order_code": codes.get(r.order_id), "grand_total": r.grand_total, "status": r.status,
@@ -395,7 +396,8 @@ class BillEditIn(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
     items: list[ItemIn] = Field(min_length=1, max_length=30)
     total_discount: TotalDiscountIn | None = None  # v2.72
-    business: str | None = Field(default=None, max_length=30)  # v2.86: another business = cancel + new bill there
+    business: str | None = Field(default=None, max_length=30)  # v2.86
+    bill_type: str | None = Field(default=None, pattern="^(printing|digital)$")  # v2.88: another business = cancel + new bill there
     reason: str = Field(min_length=3, max_length=1000)
 
 

@@ -161,7 +161,7 @@ def ledger(db: Session, user: User, phone: str) -> dict:
         cancelled = b.status != "issued"
         entries.append((b.invoice_date, 1, {
             "kind": "bill", "ref": b.invoice_no, "bill_id": b.id, "order_id": b.order_id,
-            "details": (f"Bill for {by_id[b.order_id].order_code}" if linked else "Bill (without a sales order)")
+            "details": (f"Bill for {by_id[b.order_id].order_code}" if linked else f"{TYPE_LABEL.get(getattr(b, 'bill_type', 'printing'), 'Printing')} bill (without a sales order)")
                        + f" — {base_rs(b.grand_total)}",
             "status": "Cancelled" if cancelled else "Issued",
             # a bill for an order is for reference only; a bill without an order is a debit
