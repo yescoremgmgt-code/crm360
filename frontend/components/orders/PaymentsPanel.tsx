@@ -3,7 +3,7 @@
 import { CheckCircle2, Clock, IndianRupee, Pencil, Plus, Trash2, TriangleAlert, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { ProofButton } from "@/components/orders/ProofLightbox";
+import { ProofThumb, VerifyBar } from "@/components/orders/ProofLightbox";
 import { Alert, Badge, Button, Card, cx, Field, Modal, SelectField, TextAreaField } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
@@ -133,11 +133,11 @@ function PaymentRow({ p, canVerify, onDone }: { p: Payment; canVerify: boolean; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  async function act(verify: boolean) {
+  async function act(verify: boolean, why?: string) {
     setBusy(true);
     setError(null);
     try {
-      await ordersService.checkPayment(p.id, verify, reason.trim());
+      await ordersService.checkPayment(p.id, verify, (why ?? reason).trim());
       setRejecting(false);
       onDone();
     } catch (e) {
@@ -150,6 +150,17 @@ function PaymentRow({ p, canVerify, onDone }: { p: Payment; canVerify: boolean; 
   return (
     <li className="px-5 py-3">
       <div className="flex flex-wrap items-start gap-3">
+        {/* v2.89: the screenshot right here — a click opens it big, with Verify / Reject for checkers */}
+        {p.file_id && (
+          <ProofThumb fileId={p.file_id} name={p.file_name} type={p.file_type} height={180}
+            footer={canVerify && p.status === "pending" ? (close) => (
+              <VerifyBar
+                summary={<><b className="text-lg">{rupee(p.amount)}</b> · {p.mode_label} · paid {formatDate(p.paid_on)}{p.reference ? <> · ref <b className="font-mono">{p.reference}</b></> : " · no reference"}</>}
+                onVerify={async () => { await ordersService.checkPayment(p.id, true, ""); close(); onDone(); }}
+                onReject={async (why) => { await ordersService.checkPayment(p.id, false, why); close(); onDone(); }}
+              />
+            ) : undefined} />
+        )}
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-base font-semibold tabular-nums text-slate-900">{rupee(p.amount)}</span>
@@ -175,11 +186,6 @@ function PaymentRow({ p, canVerify, onDone }: { p: Payment; canVerify: boolean; 
           {p.status === "rejected" && <div className="mt-0.5 text-xs text-red-700">Rejected by {p.verified_by}: {p.reject_reason}</div>}
         </div>
         <div className="flex items-center gap-2">
-          {p.file_id && (
-            <ProofButton fileId={p.file_id} name={p.file_name} type={p.file_type} className="text-sm font-medium text-navy-700 hover:underline">
-              View proof
-            </ProofButton>
-          )}
           {p.can_edit && !rejecting && (
             <Button variant="ghost" onClick={() => setEditing(true)} title={p.checked ? "Correct this checked payment (reason needed)" : "Fix a mistake in this entry"}>
               <Pencil className="mr-1 h-4 w-4" aria-hidden /> {p.checked ? "Correct" : "Edit"}

@@ -4,7 +4,7 @@ import { Check, ChevronLeft, ChevronRight, Download, ExternalLink, Paperclip, Re
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
-import { ProofButton } from "@/components/orders/ProofLightbox";
+import { ProofButton, ProofThumb, VerifyBar } from "@/components/orders/ProofLightbox";
 import { Alert, Badge, Button, Card, Modal, PageHeader, Spinner, TextAreaField, cx } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 import { ordersService } from "@/services/orders";
@@ -36,6 +36,15 @@ export function PaymentsToVerify({ base }: { base: "/admin" | "/employee" }) {
   const [reason, setReason] = useState("");
   const [reload, setReload] = useState(0);
   const [noProof, setNoProof] = useState<boolean | null>(null); // v2.27: the temporary "without proof" switch
+  // v2.89 (Boss, 25 Dec 2026): cards with the screenshot on show (default), or the compact table
+  const [view, setView] = useState<"cards" | "table">("cards");
+  useEffect(() => {
+    try { if (localStorage.getItem("ct360.ptv.view") === "table") setView("table"); } catch { /* no storage */ }
+  }, []);
+  const pickView = (v: "cards" | "table") => {
+    setView(v);
+    try { localStorage.setItem("ct360.ptv.view", v); } catch { /* no storage */ }
+  };
 
   useEffect(() => {
     if (base === "/admin") ordersService.noProofSetting().then((r) => setNoProof(r.enabled)).catch(() => undefined);
@@ -60,7 +69,7 @@ export function PaymentsToVerify({ base }: { base: "/admin" | "/employee" }) {
   const total = shown.reduce((a, r) => a + Number(r.amount), 0);
   const late = shown.filter((r) => r.days_waiting >= 3).length;
 
-  async function check(r: Row, verify: boolean, why?: string) {
+  async function check(r: Row, verify: boolean, why?: string, rethrow = false) {
     setBusy(r.id);
     setError(null);
     try {
@@ -69,11 +78,20 @@ export function PaymentsToVerify({ base }: { base: "/admin" | "/employee" }) {
       setRejecting(null);
       setReason("");
     } catch (e) {
+      if (rethrow) throw new Error(errorMessage(e));
       setError(errorMessage(e));
     } finally {
       setBusy(null);
     }
   }
+  const lightboxBar = (r: Row) => (close: () => void) => (
+    <VerifyBar
+      summary={<><b className="text-lg">{inr(r.amount)}</b> · {r.order_code} · {r.customer_name} · {r.mode_label} · paid {day(r.paid_on)}
+        {r.reference ? <> · ref <b className="font-mono">{r.reference}</b></> : " · no reference"}</>}
+      onVerify={async () => { await check(r, true, undefined, true); close(); }}
+      onReject={async (why) => { await check(r, false, why, true); close(); }}
+    />
+  );
 
   return (
     <>
@@ -116,9 +134,68 @@ export function PaymentsToVerify({ base }: { base: "/admin" | "/employee" }) {
               <option value="">All salespeople</option>
               {people.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
+            <div className="ml-auto inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs" role="group" aria-label="View">
+              {([["cards", "Screenshots"], ["table", "Compact table"]] as const).map(([v, l]) => (
+                <button key={v} type="button" onClick={() => pickView(v)}
+                  className={cx("rounded-md px-3 py-1.5 font-medium", view === v ? "bg-navy-900 text-white" : "text-slate-600 hover:bg-slate-50")}>{l}</button>
+              ))}
+            </div>
           </div>
           {shown.length === 0 ? (
             <Card className="p-8 text-center text-sm text-slate-500">{rows.length === 0 ? "All payments are checked. Nothing waiting." : "No payments match."}</Card>
+          ) : view === "cards" ? (
+            <div className="space-y-3">
+              {shown.map((r) => (
+                <Card key={r.id} className="flex flex-col gap-4 p-4 sm:flex-row">
+                  {r.file_id ? (
+                    <ProofThumb fileId={r.file_id} name={r.file_name} type={r.file_type} height={300} footer={lightboxBar(r)} className="self-start" />
+                  ) : (
+                    <div className="flex h-[120px] w-[200px] shrink-0 items-center justify-center rounded-lg bg-red-50 text-sm font-semibold text-red-700 ring-1 ring-red-200">No proof uploaded</div>
+                  )}
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <div className="flex flex-wrap items-start gap-x-6 gap-y-2">
+                      <div>
+                        <p className="text-xs text-slate-500">Amount</p>
+                        <p className="text-3xl font-bold tabular-nums text-slate-900">{inr(r.amount)}</p>
+                      </div>
+                      <div>
+                        <p className="text-xs text-slate-500">UTR / reference</p>
+                        <p className={cx("font-mono text-xl font-semibold", r.reference ? "text-slate-900" : "text-red-700")}>{r.reference || "— none —"}</p>
+                      </div>
+                      <div className="ml-auto"><Waiting days={r.days_waiting} /></div>
+                    </div>
+                    <div className="mt-2 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2">
+                      <div><span className="text-slate-500">Order </span>
+                        <Link href={`${base}/orders/${r.order_id}`} className="font-mono font-semibold text-navy-700 hover:underline">{r.order_code}</Link>
+                        <span className="text-slate-400"> · {r.stage_label}</span></div>
+                      <div><span className="text-slate-500">Customer </span><b className="text-slate-900">{r.customer_name}</b></div>
+                      <div><span className="text-slate-500">Payment </span>{r.checkpoint_label} · {r.mode_label}</div>
+                      <div><span className="text-slate-500">Paid on </span>{day(r.paid_on)}</div>
+                      <div><span className="text-slate-500">Salesperson </span>{r.salesperson ?? "—"}</div>
+                      <div><span className="text-slate-500">Added by </span>{r.added_by}</div>
+                    </div>
+                    <div className="mt-1 space-y-0.5">
+                      {r.no_proof && r.file_id && <div className="text-xs font-semibold text-red-700">⚠ No UTR / ref. in proof</div>}
+                      {r.ref_changed && <div className="text-xs font-semibold text-amber-700">Ref. changed by hand (the proof shows {r.proof_read_ref})</div>}
+                      {r.mode === "cheque" && <div className="text-xs font-semibold text-amber-700">Cheque — verify by hand</div>}
+                    </div>
+                    <div className="mt-auto flex flex-wrap justify-end gap-2 pt-3">
+                      <Link href={`${base}/orders/${r.order_id}`} className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-sm text-slate-600 hover:bg-slate-100">
+                        <ExternalLink className="h-4 w-4" aria-hidden /> Open order
+                      </Link>
+                      <button type="button" disabled={busy === r.id} onClick={() => { setRejecting(r); setReason(""); }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-300 px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50">
+                        <X className="h-4 w-4" aria-hidden /> Reject
+                      </button>
+                      <button type="button" disabled={busy === r.id} onClick={() => void check(r, true)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">
+                        <Check className="h-4 w-4" aria-hidden /> {busy === r.id ? "Saving…" : "Verify"}
+                      </button>
+                    </div>
+                  </div>
+                </Card>
+              ))}
+            </div>
           ) : (
             <Card className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -157,7 +234,7 @@ export function PaymentsToVerify({ base }: { base: "/admin" | "/employee" }) {
                       <td className="whitespace-nowrap px-4 py-2.5 text-right">
                         <div className="flex justify-end gap-1.5">
                           {r.file_id && (
-                            <ProofButton fileId={r.file_id} name={r.file_name} type={r.file_type}
+                            <ProofButton fileId={r.file_id} name={r.file_name} type={r.file_type} footer={lightboxBar(r)}
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2 py-1 text-xs text-slate-700 hover:bg-slate-50">
                               <Paperclip className="h-3.5 w-3.5" aria-hidden /> Proof
                             </ProofButton>
