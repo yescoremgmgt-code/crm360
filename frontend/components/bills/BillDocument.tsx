@@ -187,6 +187,8 @@ function ClassicBill({ bill, advance = null }: Props) {
         </dl>
       </section>
       <p className="mt-2 text-xs"><b>Amount in words:</b> {bill.amount_in_words}</p>
+      {/* v2.91 (Boss, 25 Dec 2026): delivery charges printed on the bill */}
+      {bill.delivery_charges_label && <p className="mt-1 text-xs"><b>Delivery charges:</b> {bill.delivery_charges_label}</p>}
       {bill.notes && <p className="mt-1 whitespace-pre-line text-xs"><b>Notes:</b> {bill.notes}</p>}
 
       <footer className="mt-4 grid grid-cols-2 gap-4 border-t border-slate-300 pt-3 text-xs">
@@ -394,6 +396,7 @@ function ThemedBill({ bill, advance = null, bold }: Props & { bold: boolean }) {
           </dl>
         </section>
         <p className="mt-3 text-xs"><b>Amount in words:</b> {bill.amount_in_words}</p>
+        {bill.delivery_charges_label && <p className="mt-1 text-xs"><b>Delivery charges:</b> {bill.delivery_charges_label}</p>}
         {bill.notes && <p className="mt-1 whitespace-pre-line text-xs"><b>Notes:</b> {bill.notes}</p>}
 
         {/* Bank details + signature */}

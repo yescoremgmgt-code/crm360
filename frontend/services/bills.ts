@@ -164,6 +164,8 @@ export interface Bill {
   old_invoice_no?: string | null; // v2.87: number before the renumbering
   bill_type?: string; // v2.88
   bill_type_label?: string;
+  delivery_charges?: string | null; // v2.91: printed on the bill
+  delivery_charges_label?: string | null;
   replaces?: { id: number; invoice_no: string } | null; // v2.86: moved from another business
   replaced_by?: { id: number; invoice_no: string } | null;
   cancelled_by: string | null;
@@ -255,7 +257,7 @@ export const billsService = {
   create: (body: BillIn) => api<{ id: number; invoice_no: string }>("/bills", { method: "POST", body }),
   get: (id: number) => api<Bill>(`/bills/${id}`),
   cancel: (id: number, reason: string) => api<Bill>(`/bills/${id}/cancel`, { method: "POST", body: { reason } }),
-  edit: (id: number, body: Omit<BillIn, "business" | "order_id"> & { reason: string; business?: string | null; bill_type?: string | null }) =>
+  edit: (id: number, body: Omit<BillIn, "business" | "order_id"> & { reason: string; business?: string | null; bill_type?: string | null; delivery_charges?: string | null }) =>
     api<{ id: number; invoice_no: string; version: number; moved_from?: number | null }>(`/bills/${id}`, { method: "PUT", body }),
   requestEdit: (id: number, reason: string) =>
     api<{ id: number; status: string }>(`/bills/${id}/edit-request`, { method: "POST", body: { reason } }),

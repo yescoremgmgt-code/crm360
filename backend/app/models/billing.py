@@ -56,6 +56,7 @@ class Invoice(Base):
     invoice_date: Mapped[date] = mapped_column(Date, nullable=False)
     order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="RESTRICT"))
     bill_type: Mapped[str] = mapped_column(String(10), nullable=False, default="printing")  # v2.88: printing | digital
+    delivery_charges: Mapped[str | None] = mapped_column(String(20))  # v2.91: printed on the bill (printing bills)
     replaces_id: Mapped[int | None] = mapped_column(BigInteger)  # v2.86: made by moving that bill to this business
     seller: Mapped[dict] = mapped_column(JSONB, nullable=False)
     customer_name: Mapped[str] = mapped_column(String(200), nullable=False)

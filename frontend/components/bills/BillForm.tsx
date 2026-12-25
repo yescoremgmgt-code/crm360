@@ -73,6 +73,7 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           setOrderCode(b.order_code);
           setBusiness(b.business);
           setOrigBusiness(b.business);
+          setDc(b.delivery_charges ?? "");
           setBillType(b.bill_type === "digital" ? "digital" : "printing");
           setHasOrder(!!b.order_id);
           setDate(b.invoice_date);
@@ -95,6 +96,7 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           setExisting(d.existing);
           setBlocked(d.blocked ?? null);
           setNeedDc(!!d.needs_delivery_charges);
+          setDc(d.delivery_charges ?? "");
           if (d.order_amount != null && d.balance != null && Number(d.balance) > 0) {
             setPaidInfo({ amount: Number(d.order_amount), received: Number(d.received ?? 0), balance: Number(d.balance) });
           }
@@ -211,12 +213,13 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
           customer_address: c.address || null, customer_gstin: c.gstin || null, customer_phone: c.phone || null,
           customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items, reason: reason.trim(),
           total_discount: totalDiscount, business: moving ? business : null, bill_type: hasOrder ? null : billType,
+          delivery_charges: billType === "printing" ? dc || null : null,
         });
         router.push(`${base}/bills/${r.id}`); // v2.86: a moved bill opens the new one
         return;
       }
       const r = await billsService.create({
-        business, order_id: orderId, delivery_charges: needDc ? dc || null : null, bill_type: orderId ? null : billType,
+        business, order_id: orderId, delivery_charges: billType === "printing" ? dc || null : null, bill_type: orderId ? null : billType,
         invoice_date: date || null, customer_name: c.name.trim(),
         customer_company: c.company || null, customer_address: c.address || null, customer_gstin: c.gstin || null,
         customer_phone: c.phone || null, customer_state: c.state || null, ship_to: c.ship || null, notes: notes || null, items,
@@ -292,6 +295,13 @@ export function BillForm({ base, orderId, editId = null }: { base: string; order
                   ))}
                 </div>
                 {billType === "digital" && !editId && <p className="mt-1 text-xs text-slate-500">YCE Network is chosen — you can switch to Yes Print below.</p>}
+              </div>
+            )}
+            {/* v2.91: printed on the bill (printing bills only) */}
+            {billType === "printing" && !(needDc && !editing) && (
+              <div className="mb-4 max-w-xs">
+                <SelectField label="Delivery charges (printed on the bill)" name="bill_dc" value={dc} onChange={setDc}
+                  options={[{ value: "", label: hasOrder ? "Not set" : "Not shown on the bill" }, ...DELIVERY_CHARGES.map(([value, label]) => ({ value, label }))]} />
               </div>
             )}
             {hasOrder && <p className="mb-3"><Badge tone={billType === "digital" ? "blue" : "slate"}>{billType === "digital" ? "Digital Marketing" : "Printing"} — from the order</Badge></p>}

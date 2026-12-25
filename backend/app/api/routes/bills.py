@@ -413,6 +413,8 @@ class DecideIn(BaseModel):
 @router.put("/bills/{bill_id}")
 def edit_bill(bill_id: int, payload: BillEditIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
     data = payload.model_dump()
+    if "delivery_charges" not in payload.model_fields_set:  # v2.91: only change it when the form sends it
+        data.pop("delivery_charges", None)
     reason = data.pop("reason")
     inv = svc.edit(db, user, bill_id, data, reason, ip=client_ip(request))
     db.commit()

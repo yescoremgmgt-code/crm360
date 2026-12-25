@@ -476,6 +476,17 @@ def compute(items: list[dict], intra: bool) -> tuple[list[dict], dict]:
 
 
 BILL_TYPES = {"printing": "Printing", "digital": "Digital Marketing"}
+# v2.91 (Boss, 25 Dec 2026): how the delivery charges are printed on a printing bill
+DC_PRINT = {"50_off": "50% OFF", "100_off": "FREE (100% OFF)", "client_side": "To be paid by client"}
+
+
+def _bill_dc(bill_type: str, data: dict, order: SalesOrder | None, current: str | None = None) -> str | None:
+    if bill_type != "printing":
+        return None
+    v = data.get("delivery_charges")
+    if v in DC_PRINT:
+        return v
+    return current or (getattr(order, "delivery_charges", None) if order is not None else None)
 
 
 def _bill_type(order: SalesOrder | None, data: dict, business: str, move_from: Invoice | None) -> str:
@@ -554,6 +565,8 @@ def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: In
         invoice_no=str(seq), business=business, fy=fy, seq=seq, invoice_date=inv_date,
         order_id=order.id if order else None, replaces_id=move_from.id if move_from else None,
         bill_type=_bill_type(order, data, business, move_from),
+        delivery_charges=_bill_dc(_bill_type(order, data, business, move_from), data, order,
+                                  move_from.delivery_charges if move_from is not None else None),
         seller={**{k: (str(v) if isinstance(v, Decimal) else v) for k, v in profile_out(p).items()},
                 "discount_on_total": True},  # v2.74: the bill shows one discount on the total (no per-line column)
         customer_name=name[:200], customer_company=(data.get("customer_company") or "").strip()[:200] or None,
@@ -706,6 +719,9 @@ def edit(db: Session, user: User, inv_id: int, data: dict, reason: str, *, ip: s
     inv.notes = (data.get("notes") or "").strip()[:2000] or None
     if data.get("bill_type") in BILL_TYPES and inv.order_id is None:  # v2.88: an order's bill follows the order
         inv.bill_type = data["bill_type"]
+    if "delivery_charges" in data:  # v2.91
+        inv.delivery_charges = data["delivery_charges"] if (data["delivery_charges"] in DC_PRINT
+                                                            and inv.bill_type == "printing") else None
     inv.version += 1
     inv.edited_at, inv.edited_by_id = utcnow(), user.id
     for it in list(inv.items):
@@ -929,6 +945,7 @@ def invoice_out(inv: Invoice, order_code: str | None = None) -> dict:
     return {
         "id": inv.id, "invoice_no": inv.invoice_no, "old_invoice_no": getattr(inv, "old_invoice_no", None),
         "bill_type": inv.bill_type, "bill_type_label": BILL_TYPES.get(inv.bill_type, "Printing"),
+        "delivery_charges": inv.delivery_charges, "delivery_charges_label": DC_PRINT.get(inv.delivery_charges or ""),
         "business": inv.business, "business_label": BUSINESSES[inv.business],
         "invoice_date": inv.invoice_date, "order_id": inv.order_id, "order_code": order_code, "seller": inv.seller,
         "customer_name": inv.customer_name, "customer_company": inv.customer_company,
