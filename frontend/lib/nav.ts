@@ -1,5 +1,6 @@
 import {
   Send,
+  Layers,
   ScrollText,
   FileText,
   HardDrive,
@@ -112,6 +113,7 @@ export const ADMIN_NAV: NavItem[] = [
   // v2.80: Paper Stock hidden for now (page and logic kept): { label: "Paper Stock", href: "/admin/paper-stock", icon: Boxes },
   { label: "Expenses", href: "/admin/expenses", icon: Wallet }, // v2.38: Boss only
   { label: "Designers Board", href: "/admin/boards/designers", icon: Palette },
+  { label: "Plates Board", href: "/admin/boards/plates", icon: Layers }, // v2.90
   { label: "Attendance record", href: "/admin/attendance", icon: CalendarCheck }, // v2.50
   { label: "Bills", href: "/admin/bills", icon: FileText },
   { label: "Client ledger", href: "/admin/ledger", icon: BookOpen }, // v2.54
@@ -159,8 +161,10 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Vendors Board", href: "/employee/boards/vendors", icon: Truck, roles: ["management"] },
   // v2.80: hidden for now: { label: "Paper Stock", href: "/employee/paper-stock", icon: Boxes, roles: ["paper"] },
   { label: "Designers Board", href: "/employee/boards/designers", icon: Palette, roles: ["management", "designer_incharge"] },
+  { label: "Plates Board", href: "/employee/boards/plates", icon: Layers, roles: ["management", "designer_incharge", "plate"] }, // v2.90
   { label: "Ready to send plate", href: "/employee/plate-ready", icon: Send, roles: ["designer_incharge"] }, // v2.76
   { label: "My Board", href: "/employee/boards/my-design", icon: Palette, roles: ["designer"] }, // v2.55: own jobs
+  { label: "My Plates", href: "/employee/boards/my-plates", icon: Layers, roles: ["designer"] }, // v2.90
   { label: "Attendance record", href: "/employee/attendance", icon: CalendarCheck, roles: ["management", "designer_incharge"] }, // v2.50 / v2.52
   { label: "Bills", href: "/employee/bills", icon: FileText, roles: ["salesperson", "management"] },
   { label: "Client ledger", href: "/employee/ledger", icon: BookOpen, roles: ["management", "accounts"] }, // v2.54

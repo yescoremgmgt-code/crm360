@@ -1,5 +1,20 @@
 import { api } from "@/lib/api";
 
+/** v2.90: the Plates board (plate-stage orders after sales review). */
+export interface PlateCard {
+  order_id: number; order_code: string; customer_name: string; product: string; quantity: number; unit: string;
+  delivery_date: string | null; designer_id: number | null; designer: string | null;
+  step: string; step_label: string; with_whom: string; sent_back_reason: string | null;
+  plate_vendor: string | null; printer: string | null; plate_sent_on: string | null; in_plate_since: string | null;
+  final_file_id: number | null; final_file_name: string | null; final_file_type: string | null;
+  can_upload: boolean; can_approve: boolean; can_email: boolean;
+}
+export interface PlatesBoard {
+  today: string; mine: boolean; total: number;
+  steps: { key: string; label: string; count: number }[];
+  designers: { id: number; name: string; cards: PlateCard[] }[];
+}
+
 export interface DesignReviewCard {
   order_id: number;
   order_code: string;
@@ -144,6 +159,8 @@ export const boardsService = {
   vendors: () => api<VendorsBoard>("/boards/vendors"),
   designers: () => api<DesignersBoard>("/boards/designers"),
   myDesign: () => api<DesignersBoard>("/boards/my-design"), // v2.55: "My Board" for designers
+  plates: () => api<PlatesBoard>("/boards/plates"), // v2.90
+  myPlates: () => api<PlatesBoard>("/boards/my-plates"),
 };
 
 export const previewUrl = (orderId: number, versionId?: number | null, fileId?: number | null) => {

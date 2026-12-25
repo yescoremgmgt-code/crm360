@@ -11,7 +11,8 @@ import { OrderDetail } from "@/components/orders/OrderDetail";
 import { Alert, Badge, Button, Card, cx, Modal, PageHeader, SelectField, Spinner, TextAreaField } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/taskMeta";
-import { boardsService, type DesignersBoard, type VendorsBoard } from "@/services/boards";
+import { ProofThumb } from "@/components/orders/ProofLightbox";
+import { boardsService, type DesignersBoard, type PlateCard, type PlatesBoard, type VendorsBoard } from "@/services/boards";
 import { ordersService, type OrderMeta } from "@/services/orders";
 
 const rs = (v: string | null) => (v === null || v === "" ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
@@ -203,7 +204,7 @@ export function DesignersBoardPage({ mine = false }: { mine?: boolean } = {}) {
                   })}
                 </div>
                 {shown.length === 0 ? (
-                  <p className="px-4 py-4 text-sm text-slate-400">{tab === "active" ? "No active design jobs." : tab === "approved" ? "No approved designs waiting for sales review or plate." : "No inactive clients."}</p>
+                  <p className="px-4 py-4 text-sm text-slate-400">{tab === "active" ? "No active design jobs." : tab === "approved" ? "No approved designs waiting for sales review (plate-stage orders are on the Plates board)." : "No inactive clients."}</p>
                 ) : (
                   <ul className="space-y-1.5 p-3">
                     {shown.map((j) => (
@@ -281,6 +282,169 @@ export function DesignersBoardPage({ mine = false }: { mine?: boolean } = {}) {
   );
 }
 
+
+// ----------------------------------------------------------------------------- v2.90 Plates board
+
+const STEP_TONE: Record<string, string> = {
+  final_needed: "bg-amber-100 text-amber-800",
+  sent_back: "bg-red-100 text-red-700",
+  with_lallan: "bg-indigo-100 text-indigo-700",
+  ready_to_send: "bg-sky-100 text-sky-800",
+  in_process: "bg-violet-100 text-violet-700",
+  plate_sent: "bg-emerald-100 text-emerald-700",
+};
+
+function PlateCardView({ c, showDesigner, onOpen, base }: { c: PlateCard; showDesigner: boolean; onOpen: () => void; base: string }) {
+  const action = c.can_approve && c.step === "with_lallan" ? "Approve / Send back"
+    : c.can_upload && (c.step === "final_needed" || c.step === "sent_back") ? "Upload final copy"
+    : c.can_email && c.step === "ready_to_send" ? "Send plate e-mail" : null;
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white p-2.5 text-sm">
+      <div className="flex gap-2.5">
+        {c.final_file_id && (
+          <ProofThumb fileId={c.final_file_id} name={c.final_file_name} type={c.final_file_type} height={64} />
+        )}
+        <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-[11px] font-semibold text-navy-700">{c.order_code}</span>
+            <span className={cx("rounded px-1.5 py-0.5 text-[10px] font-semibold", STEP_TONE[c.step] ?? "bg-slate-100 text-slate-600")}>{c.step_label}</span>
+          </div>
+          <div className="truncate font-medium text-slate-900">{c.customer_name}</div>
+          <div className="truncate text-xs text-slate-500">{c.product} × {c.quantity.toLocaleString("en-IN")} {c.unit}{c.delivery_date ? ` · deliver ${formatDate(c.delivery_date)}` : ""}</div>
+          {showDesigner && c.designer && <div className="text-[11px] text-slate-500">Designer: {c.designer}</div>}
+          <div className="mt-0.5 text-[11px] font-medium text-slate-700">{c.with_whom}</div>
+          {c.sent_back_reason && <div className="mt-0.5 line-clamp-2 text-[11px] text-red-700">Lallan Sir: {c.sent_back_reason}</div>}
+          {(c.printer || (c.step === "in_process" || c.step === "plate_sent")) && (
+            <div className="text-[11px] text-slate-500">{c.printer ? `Printer: ${c.printer}` : ""}{c.plate_sent_on ? ` · sent ${formatDate(c.plate_sent_on)}` : ""}</div>
+          )}
+        </button>
+      </div>
+      {action && (
+        <div className="mt-2 flex justify-end">
+          {c.step === "ready_to_send" && c.can_email ? (
+            <Link href={`${base}/plate-ready?order=${c.order_id}`} className="rounded-md bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800">{action}</Link>
+          ) : (
+            <button type="button" onClick={onOpen} className="rounded-md bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800">{action}</button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** v2.90 (Boss, 25 Dec 2026): plate-stage orders after sales review (2nd payment). Designer rows, or step columns.
+ * Cards open the order, where the same plate steps are done (final copy → Lallan Sir → plate e-mail). */
+export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
+  const base = useBase();
+  const { data, error, refresh } = useBoard<PlatesBoard>(mine ? boardsService.myPlates : boardsService.plates);
+  const [open, setOpen] = useState<{ id: number; code: string } | null>(null);
+  const [view, setView] = useState<"rows" | "steps">("rows");
+  const [step, setStep] = useState("");
+  const [who, setWho] = useState("");
+  const [q, setQ] = useState("");
+  useEffect(() => {
+    try { if (localStorage.getItem("ct360.plates.view") === "steps") setView("steps"); } catch { /* no storage */ }
+  }, []);
+  const pickView = (v: "rows" | "steps") => {
+    setView(v);
+    try { localStorage.setItem("ct360.plates.view", v); } catch { /* no storage */ }
+  };
+  const match = (c: PlateCard) => (!step || c.step === step) && (!who || String(c.designer_id) === who)
+    && (!q.trim() || `${c.order_code} ${c.customer_name} ${c.product}`.toLowerCase().includes(q.trim().toLowerCase()));
+  const all = (data?.designers ?? []).flatMap((d) => d.cards).filter(match);
+
+  return (
+    <>
+      <PageHeader
+        title={mine ? "My Plates" : "Plates board"}
+        subtitle={mine ? "Your orders in the plate stage — after sales review (2nd payment) until production. Click a card to open the order."
+          : "Every order in the plate stage, per designer. Click a card to open the order and do the next step."}
+        actions={<Button variant="secondary" onClick={refresh}><RefreshCw className="mr-1 h-4 w-4" aria-hidden /> Refresh</Button>}
+      />
+      {error && <Alert>{error}</Alert>}
+      {!data ? (!error && <Spinner />) : (
+        <>
+          <div className="mb-3 flex flex-wrap gap-2">
+            <button type="button" onClick={() => setStep("")}
+              className={cx("rounded-full px-3 py-1 text-xs font-medium ring-1", !step ? "bg-navy-900 text-white ring-navy-900" : "bg-white text-slate-700 ring-slate-200")}>
+              All <b className="tabular-nums">{data.total}</b>
+            </button>
+            {data.steps.map((s) => (
+              <button key={s.key} type="button" onClick={() => setStep(step === s.key ? "" : s.key)}
+                className={cx("rounded-full px-3 py-1 text-xs font-medium ring-1", step === s.key ? "bg-navy-900 text-white ring-navy-900" : "bg-white text-slate-700 ring-slate-200")}>
+                {s.label} <b className="tabular-nums">{s.count}</b>
+              </button>
+            ))}
+          </div>
+          <div className="mb-4 flex flex-wrap items-center gap-2">
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Order no., customer, product" aria-label="Search"
+              className="w-60 rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+            {!mine && (
+              <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Designer" className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                <option value="">All designers</option>
+                {data.designers.map((d) => <option key={d.id} value={String(d.id)}>{d.name}</option>)}
+              </select>
+            )}
+            <div className="ml-auto inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs" role="group" aria-label="View">
+              {([["rows", "By designer"], ["steps", "By step"]] as const).map(([v, l]) => (
+                <button key={v} type="button" onClick={() => pickView(v)}
+                  className={cx("rounded-md px-3 py-1.5 font-medium", view === v ? "bg-navy-900 text-white" : "text-slate-600 hover:bg-slate-50")}>{l}</button>
+              ))}
+            </div>
+          </div>
+          {view === "rows" ? (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {data.designers.filter((d) => !who || String(d.id) === who).map((d) => {
+                const cs = d.cards.filter(match);
+                if (!mine && cs.length === 0 && (step || q.trim())) return null;
+                return (
+                  <Card key={d.id} className="flex flex-col">
+                    <div className="flex items-center gap-2 border-b border-slate-100 px-4 py-3">
+                      <Factory className="h-4 w-4 text-slate-400" aria-hidden />
+                      <span className="font-semibold text-slate-900">{d.name}</span>
+                      <span className="ml-auto text-sm text-slate-700"><b className="text-base font-bold text-slate-900">{cs.length}</b> {cs.length === 1 ? "order" : "orders"}</span>
+                    </div>
+                    {cs.length === 0 ? <p className="px-4 py-4 text-sm text-slate-400">No orders in the plate stage.</p> : (
+                      <div className="space-y-1.5 p-3">
+                        {cs.map((c) => <PlateCardView key={c.order_id} c={c} showDesigner={false} base={base} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
+                      </div>
+                    )}
+                  </Card>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="flex gap-3 overflow-x-auto pb-2">
+              {data.steps.filter((s) => !step || s.key === step).map((s) => {
+                const cs = all.filter((c) => c.step === s.key);
+                return (
+                  <div key={s.key} className="w-72 shrink-0 rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200">
+                    <div className="mb-2 flex items-center gap-2 px-1">
+                      <span className={cx("rounded px-1.5 py-0.5 text-xs font-semibold", STEP_TONE[s.key])}>{s.label}</span>
+                      <span className="ml-auto text-sm font-bold tabular-nums text-slate-700">{cs.length}</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {cs.length === 0 ? <p className="px-1 py-3 text-xs text-slate-400">Nothing here.</p>
+                        : cs.map((c) => <PlateCardView key={c.order_id} c={c} showDesigner={!mine} base={base} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </>
+      )}
+      {open && (
+        <Modal open size="xl" title={`Order ${open.code}`} onClose={() => { setOpen(null); refresh(); }}>
+          <div className="mb-3 text-right">
+            <Link href={`${base}/orders/${open.id}`} className="text-sm text-navy-700 underline">Open full page</Link>
+          </div>
+          <OrderDetail orderId={open.id} base={base === "/admin" ? "/admin/orders" : "/employee/orders"} />
+        </Modal>
+      )}
+    </>
+  );
+}
 
 /** v2.51: mark a design job inactive (reason required) or make it active again, from the Designers board. */
 function InactiveDialog({ job, onClose, onDone }: {

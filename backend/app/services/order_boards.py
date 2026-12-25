@@ -23,7 +23,7 @@ from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
-from app.models import OrderDesignVersion, OrderFile, OrderProcess, SalesOrder, User, Vendor
+from app.models import OrderDesignVersion, OrderEvent, OrderFile, OrderProcess, SalesOrder, User, Vendor
 from app.services import order_production as prod
 from app.services import orders as base
 from app.services.errors import ForbiddenError, NotFoundError
@@ -221,7 +221,8 @@ def designers_board(db: Session, user: User, *, mine: bool = False) -> dict:
     designers = [user] if mine else base.people_with_role(db, "designer")
     ids = [d.id for d in designers]
     # v2.24: once the customer approves, the designer's job is complete — sales review isn't their open work
-    q = select(SalesOrder).where(SalesOrder.stage.in_(DESIGN_STAGES + APPROVED_STAGES), SalesOrder.designer_id.is_not(None))
+    # v2.90: plate-stage orders are on the Plates board now, so the design board shows design + sales review
+    q = select(SalesOrder).where(SalesOrder.stage.in_(DESIGN_STAGES + ("sales_review",)), SalesOrder.designer_id.is_not(None))
     if mine:
         q = q.where(SalesOrder.designer_id == user.id)
     orders = list(db.scalars(q))
@@ -289,6 +290,111 @@ def designers_board(db: Session, user: User, *, mine: bool = False) -> dict:
                        "inactive": sum(r["inactive"] for r in out),
                        "approved": sum(r["approved"] for r in out),  # v2.59
                        "overdue": sum(r["overdue"] for r in out)}}
+
+
+# ----------------------------------------------------------------------------- v2.90 Plates board
+
+PLATE_STEPS = [
+    ("final_needed", "Final copy needed"),
+    ("sent_back", "Sent back"),
+    ("with_lallan", "With Lallan Sir"),
+    ("ready_to_send", "Ready to send plate"),
+    ("in_process", "Plate in process"),
+    ("plate_sent", "Plate sent"),
+]
+
+
+def _plate_step(o: SalesOrder, last_fc: str | None) -> str:
+    st = o.stage_status
+    if st == prod.FINAL_NEEDED:
+        return "sent_back" if last_fc == "order.final_copy_sent_back" else "final_needed"
+    if st in (prod.FINAL_REVIEW, prod.AWAITING_APPROVAL):
+        return "with_lallan"
+    if st == prod.READY_TO_SEND:
+        return "ready_to_send"
+    ps = o.plate_status or "pending"
+    return {"in_process": "in_process", "sent": "plate_sent"}.get(ps, "ready_to_send")
+
+
+def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
+    """v2.90 (Boss, 25 Dec 2026): plate-stage orders (after sales review / 2nd payment), per designer and per step.
+    mine=True: a designer's own orders ("My Plates"). The actions stay on the order (same process)."""
+    if mine:
+        if not base.has_role(user, "designer"):
+            raise ForbiddenError("My Plates is for designers.")
+    elif not (can_see_boards(user) or base.is_design_incharge(user) or prod.plate_approver(user)):
+        raise ForbiddenError("Only management, the Designer In-charge and the Boss can see the Plates board.")
+    q = select(SalesOrder).where(SalesOrder.stage == "plate")
+    if mine:
+        q = q.where(SalesOrder.designer_id == user.id)
+    orders = list(db.scalars(q.order_by(SalesOrder.stage_entered_at.asc().nulls_last(), SalesOrder.id)))
+    ids = [o.id for o in orders]
+    last_fc: dict[int, tuple] = {}
+    finals: dict[int, OrderFile] = {}
+    printers: dict[int, str] = {}
+    if ids:
+        for e in db.scalars(select(OrderEvent).where(
+                OrderEvent.order_id.in_(ids),
+                OrderEvent.action.in_(("order.final_copy_uploaded", "order.final_copy_sent_back")))
+                .order_by(OrderEvent.id)):
+            last_fc[e.order_id] = (e.action, e.remarks)
+        for f in db.scalars(select(OrderFile).where(OrderFile.order_id.in_(ids), OrderFile.category == "final_copy")
+                            .order_by(OrderFile.id)):
+            if (f.content_type or "").startswith("image/"):
+                finals[f.order_id] = f
+        for pr in db.scalars(select(OrderProcess).where(OrderProcess.order_id.in_(ids), OrderProcess.process == "printing")):
+            if pr.vendor_name:
+                printers[pr.order_id] = pr.vendor_name
+    approvers = [u.full_name for u in base.people_with_role(db, "plate") if not base.is_admin(u)]
+    lallan = " / ".join(approvers[:2]) or "Lallan Sir"
+    designers = {u.id: u for u in base.people_with_role(db, "designer")}
+    names = {u.id: u.full_name for u in db.scalars(select(User).where(
+        User.id.in_({o.designer_id for o in orders if o.designer_id})))} if orders else {}
+    labels = dict(PLATE_STEPS)
+    cards = []
+    for o in orders:
+        fc = last_fc.get(o.id)
+        step = _plate_step(o, fc[0] if fc else None)
+        dname = names.get(o.designer_id) if o.designer_id else None
+        with_whom = {
+            "final_needed": f"Designer: {dname or '—'}",
+            "sent_back": f"Designer: {dname or '—'} (to fix)",
+            "with_lallan": f"Waiting for {lallan}",
+            "ready_to_send": "Designer In-charge: send the plate e-mail",
+            "in_process": f"Plate vendor: {o.plate_vendor_name or '—'}",
+            "plate_sent": "Plate sent — moving to production",
+        }[step]
+        perms = prod.production_permissions(user, o)
+        f = finals.get(o.id)
+        cards.append({
+            "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name, "product": o.product,
+            "quantity": o.quantity, "unit": o.unit, "delivery_date": o.delivery_date,
+            "designer_id": o.designer_id, "designer": dname,
+            "step": step, "step_label": labels[step], "with_whom": with_whom,
+            "sent_back_reason": fc[1] if fc and step == "sent_back" else None,
+            "plate_vendor": o.plate_vendor_name, "printer": printers.get(o.id),
+            "plate_sent_on": o.plate_vendor_sent_on, "in_plate_since": o.stage_entered_at,
+            "final_file_id": f.id if f else None, "final_file_name": f.original_filename if f else None,
+            "final_file_type": f.content_type if f else None,
+            "can_upload": bool(perms.get("final_copy_upload")), "can_approve": bool(perms.get("plate_approve")),
+            "can_email": bool(perms.get("plate_email")),
+        })
+    by: dict[int | None, list[dict]] = {}
+    for c in cards:
+        by.setdefault(c["designer_id"], []).append(c)
+    rows = []
+    people = [user] if mine else list(designers.values())
+    seen = set()
+    for d in people:
+        seen.add(d.id)
+        rows.append({"id": d.id, "name": d.full_name, "cards": by.get(d.id, [])})
+    for did, cs in by.items():
+        if did not in seen:
+            rows.append({"id": did or 0, "name": (names.get(did) if did else None) or "No designer", "cards": cs})
+    rows.sort(key=lambda r: (-len(r["cards"]), r["name"].lower()))
+    counts = {k: sum(1 for c in cards if c["step"] == k) for k, _ in PLATE_STEPS}
+    return {"today": today(), "mine": mine, "steps": [{"key": k, "label": lab, "count": counts[k]} for k, lab in PLATE_STEPS],
+            "designers": rows, "total": len(cards)}
 
 
 # ----------------------------------------------------------------------------- plate progress for designers

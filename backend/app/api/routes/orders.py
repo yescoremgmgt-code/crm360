@@ -393,6 +393,18 @@ def designers_board(user: CurrentUser, db: DbDep) -> dict:
     return boards.designers_board(db, user)
 
 
+@router.get("/boards/plates")
+def plates_board(user: CurrentUser, db: DbDep) -> dict:
+    """v2.90: every plate-stage order, per designer and per step."""
+    return boards.plates_board(db, user)
+
+
+@router.get("/boards/my-plates")
+def my_plates_board(user: CurrentUser, db: DbDep) -> dict:
+    """v2.90: a designer's own plate-stage orders."""
+    return boards.plates_board(db, user, mine=True)
+
+
 @router.get("/boards/my-design")
 def my_design_board(user: CurrentUser, db: DbDep) -> dict:
     """v2.55: a designer's own jobs (Active / Inactive), same cards as the Designers board."""
