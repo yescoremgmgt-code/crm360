@@ -1,12 +1,12 @@
 "use client";
 
-import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw, Send, ZoomIn } from "lucide-react";
+import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw, Send, Trash2, ZoomIn } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState, type ClipboardEvent, type Dispatch, type SetStateAction } from "react";
 
 import { ProtectedDesign } from "@/components/orders/DesignViewer";
-import { Alert, Badge, Button, Card, cx, Field, SelectField, TextAreaField } from "@/components/ui";
+import { Alert, Badge, Button, Card, cx, Field, Modal, SelectField, TextAreaField } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { Lightbox } from "@/components/Lightbox";
 import { formatDateTime } from "@/lib/format";
@@ -314,9 +314,11 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [tick, setTick] = useState(0); // v2.92: reload the images after one is removed
   useEffect(() => {
     ordersService.files(order.id).then((l) => setFiles(l.filter((f) => f.category === "final_copy"))).catch(() => undefined);
-  }, [order.id, order.stage_status]);
+  }, [order.id, order.stage_status, tick]);
+  const removed = (o: Order) => { setTick((t) => t + 1); onDone(o); };
   const canUpload = !!order.can.final_copy_upload;
   const [view, setView] = useState<number | null>(null);
   const images = files.filter((f) => f.content_type.startsWith("image/"));
@@ -343,7 +345,8 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
         <div className="flex flex-wrap gap-2">
           {files.map((f) => f.content_type.startsWith("image/") ? (
             // v2.82: opens in the zoom lightbox (Approve / Send back inside for Lallan Sir)
-            <button key={f.id} type="button" onClick={() => setView(images.findIndex((x) => x.id === f.id))} title={`${f.original_filename} — click to open and zoom`}
+            <div key={f.id} className="relative">
+            <button type="button" onClick={() => setView(images.findIndex((x) => x.id === f.id))} title={`${f.original_filename} — click to open and zoom`}
               className="group relative block cursor-zoom-in overflow-hidden rounded-md bg-white ring-1 ring-indigo-200 hover:ring-2 hover:ring-indigo-400">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={ordersService.fileViewUrl(f.id)} alt={f.original_filename} className="h-28 w-auto max-w-[220px] object-contain" />
@@ -351,11 +354,16 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
                 <ZoomIn className="h-3 w-3" aria-hidden /> Zoom
               </span>
             </button>
+            {f.can_delete && <RemoveFinal order={order} file={f} onDone={removed} />}
+            </div>
           ) : (
-            <a key={f.id} href={ordersService.fileUrl(f.id)} target="_blank" rel="noreferrer" title={f.original_filename}
-              className="block overflow-hidden rounded-md bg-white ring-1 ring-indigo-200">
-              <span className="block px-3 py-4 text-xs text-slate-700">{f.original_filename}</span>
-            </a>
+            <div key={f.id} className="relative">
+              <a href={ordersService.fileUrl(f.id)} target="_blank" rel="noreferrer" title={f.original_filename}
+                className="block overflow-hidden rounded-md bg-white ring-1 ring-indigo-200">
+                <span className="block px-3 py-4 pr-8 text-xs text-slate-700">{f.original_filename}</span>
+              </a>
+              {f.can_delete && <RemoveFinal order={order} file={f} onDone={removed} />}
+            </div>
           ))}
         </div>
       )}
@@ -386,6 +394,48 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
         </div>
       )}
     </div>
+  );
+}
+
+/** v2.92 (Boss, 25 Dec 2026): take a wrong / extra final-copy image out before Lallan Sir approves (reason needed). */
+function RemoveFinal({ order, file, onDone }: { order: Order; file: OrderFile; onDone: (o: Order) => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function go() {
+    if (reason.trim().length < 3) { setErr("Write why (e.g. wrong image, extra copy)."); return; }
+    setBusy(true);
+    setErr(null);
+    try {
+      onDone(await ordersService.removeFinalCopy(order.id, file.id, reason.trim()));
+      setOpen(false);
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <button type="button" onClick={() => { setOpen(true); setReason(""); setErr(null); }} title="Remove this image" aria-label={`Remove ${file.original_filename}`}
+        className="absolute left-1 top-1 z-10 rounded bg-white/90 p-1 text-red-600 shadow ring-1 ring-red-200 hover:bg-red-50">
+        <Trash2 className="h-3.5 w-3.5" aria-hidden />
+      </button>
+      {open && (
+        <Modal open size="md" title="Remove this image?" onClose={() => setOpen(false)}
+          footer={<>
+            <Button variant="secondary" onClick={() => setOpen(false)} disabled={busy}>Keep it</Button>
+            <Button variant="danger" loading={busy} onClick={() => void go()}>Remove image</Button>
+          </>}>
+          <p className="mb-2 text-sm text-slate-700"><b>{file.original_filename}</b> will be taken out of the final copy
+            {order.stage_status === "final_copy_review" ? " and Lallan Sir will be told." : "."}</p>
+          <TextAreaField label="Why?" value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={500}
+            placeholder="Wrong image / extra copy / old version" />
+          {err && <div className="mt-2"><Alert>{err}</Alert></div>}
+        </Modal>
+      )}
+    </>
   );
 }
 

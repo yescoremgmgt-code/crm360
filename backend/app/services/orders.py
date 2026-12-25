@@ -1299,6 +1299,10 @@ def get_file(db: Session, user: User, file_id: int) -> tuple[OrderFile, Path]:
 def can_delete_file(user: User, f: OrderFile, o: SalesOrder, db: Session | None = None) -> bool:
     if f.category == "payment":
         return False  # payment proofs stay; a wrong one is rejected instead
+    if f.category == "final_copy":  # v2.92: until Lallan Sir approves (with a reason, via the Final copy box)
+        from app.services.order_production import can_remove_final_copy
+
+        return can_remove_final_copy(user, o, f)
     if o.stage in ("completed", "cancelled") or not (f.uploaded_by_id == user.id or is_admin(user)):
         return False
     if db is not None and f.category == "design_proof":
@@ -1313,6 +1317,11 @@ def delete_file(db: Session, user: User, file_id: int, *, ip: str | None) -> Non
     if f is None or f.deleted_at is not None:
         raise NotFoundError("File not found.")
     o = get_order(db, user, f.order_id)
+    if f.category == "final_copy":  # v2.92: needs a reason, tells Lallan Sir
+        from app.services.order_production import remove_final_copy
+
+        remove_final_copy(db, user, o, f.id, "Removed", ip=ip)
+        return
     if not can_delete_file(user, f, o, db):
         raise ForbiddenError(
             "This file can't be removed: only its uploader (or the Boss) can, and sent design versions are kept for the record."

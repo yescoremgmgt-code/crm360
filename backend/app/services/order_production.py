@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models import OrderProcess, SalesOrder, User, Vendor
@@ -704,6 +704,48 @@ async def upload_final_copy(db: Session, user: User, o: SalesOrder, uploads: lis
     base._notify(db, base.people_with_role(db, "plate"), type="order.plate",
                  title=f"Approve the final copy — {o.order_code}: {o.customer_name}",
                  body=f"{o.product} × {o.quantity}. {len(names)} image(s) from {user.full_name}.", order=o, actor=user)
+    db.flush()
+    return o
+
+
+def can_remove_final_copy(user: User, o: SalesOrder, f) -> bool:
+    """v2.92 (Boss, 25 Dec 2026): a final-copy image can be removed until Lallan Sir approves — by whoever uploaded
+    it, the Designer In-charge or the Boss."""
+    return (f.category == "final_copy" and f.deleted_at is None and o.stage == "plate"
+            and o.stage_status in (FINAL_NEEDED, FINAL_REVIEW)
+            and (f.uploaded_by_id == user.id or base.is_design_incharge(user) or base.is_admin(user)))
+
+
+def remove_final_copy(db: Session, user: User, o: SalesOrder, file_id: int, reason: str, *, ip: str | None) -> SalesOrder:
+    from app.models import OrderFile
+
+    f = db.get(OrderFile, file_id)
+    if f is None or f.order_id != o.id or f.category != "final_copy" or f.deleted_at is not None:
+        raise NotFoundError("Image not found.")
+    if not can_remove_final_copy(user, o, f):
+        if o.stage != "plate" or o.stage_status not in (FINAL_NEEDED, FINAL_REVIEW):
+            raise ServiceError("The final copy is already approved — approved images are kept for the record.")
+        raise ForbiddenError("Only the designer who uploaded it, the Designer In-charge or the Boss can remove it.")
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise ServiceError("Write why the image is removed (e.g. wrong image).", field="reason")
+    f.deleted_at, f.deleted_by_id = utcnow(), user.id  # kept on disk for the record
+    db.flush()
+    left = db.scalar(select(func.count()).select_from(OrderFile).where(
+        OrderFile.order_id == o.id, OrderFile.category == "final_copy", OrderFile.deleted_at.is_(None))) or 0
+    before = (o.stage, o.stage_status)
+    was_review = o.stage_status == FINAL_REVIEW
+    if was_review and left == 0:
+        o.stage_status = FINAL_NEEDED  # nothing left to approve
+    base._event(db, o, user, "order.final_copy_removed", remarks=reason,
+                details={"file": f.original_filename, "images_left": left},
+                frm=before if o.stage_status != before[1] else None, ip=ip)
+    if was_review:
+        base._notify(db, [u.id for u in base.people_with_role(db, "plate") if u.id != user.id], type="order.plate",
+                     title=f"Final copy image removed — {o.order_code}: {o.customer_name}",
+                     body=(f"{user.full_name} removed {f.original_filename}: {reason}. "
+                           + (f"{left} image(s) left to approve." if left else "No images left — back with the designer.")),
+                     order=o, actor=user)
     db.flush()
     return o
 

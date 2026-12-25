@@ -521,6 +521,8 @@ export const ordersService = {
   events: (id: number) => api<OrderEvent[]>(`/orders/${id}/events`),
   files: (id: number) => api<OrderFile[]>(`/orders/${id}/files`),
   // v2.76: final copy + "Ready to send plate"
+  removeFinalCopy: (id: number, fileId: number, reason: string) => // v2.92
+    api<Order>(`/orders/${id}/final-copy/${fileId}/remove`, { method: "POST", body: { reason } }),
   uploadFinalCopy: (id: number, files: File[], remarks: string) => {
     const form = new FormData();
     files.forEach((f) => form.append("files", f));

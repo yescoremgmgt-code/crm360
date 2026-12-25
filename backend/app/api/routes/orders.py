@@ -1052,6 +1052,21 @@ async def final_copy(order_id: int, request: Request, user: CurrentUser, db: DbD
     return _out(db, user, o)
 
 
+class RemoveFinalIn(BaseModel):  # v2.92
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/orders/{order_id}/final-copy/{file_id}/remove", response_model=OrderOut)
+def remove_final_copy(order_id: int, file_id: int, payload: RemoveFinalIn, request: Request, user: CurrentUser,
+                      db: DbDep):
+    """v2.92: take a wrong / extra final-copy image out before Lallan Sir approves."""
+    o = svc.get_order(db, user, order_id)
+    prod.remove_final_copy(db, user, o, file_id, payload.reason, ip=client_ip(request))
+    db.commit()
+    db.refresh(o)
+    return _out(db, user, o)
+
+
 @router.get("/plate/ready")
 def plate_ready(user: CurrentUser, db: DbDep) -> list[dict]:
     """v2.76: the Designer In-charge's "Ready to send plate" list."""
