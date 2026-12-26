@@ -1021,6 +1021,7 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
         changes = _apply_with_items(db, o, values, items)
         if changes:
             _event(db, o, user, "order.edited", changes=changes, remarks=data.remarks, ip=ip)
+            _advance_design(db, user, o, ip)
         return o
 
     if perms["modify"]:
@@ -1040,6 +1041,7 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
             o.stage_status = "modified"  # under review: shows as "Modified"; later stages keep their place
         _event(db, o, user, "order.modified", changes=changes, remarks=remarks, frm=before, ip=ip,
                details=({"by_salesperson": True, "without_approval": free} if by_sp else None))
+        _advance_design(db, user, o, ip)
         what = ", ".join(c["label"] for c in changes[:5]) + (" …" if len(changes) > 5 else "")
         to = [i for i in {o.salesperson_id, o.designer_id} if i and i != user.id]  # v2.27: the designer too
         # v2.49: once printing has started, the people working on the order now are told too
@@ -1062,6 +1064,15 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
         return o
 
     raise ForbiddenError("This order can't be edited by you at this stage.")
+
+
+def _advance_design(db: Session, user: User, o: SalesOrder, ip: str | None) -> None:
+    """v2.93: after the products change, an order in Designing whose remaining products are all approved moves on."""
+    if o.stage == "designing":
+        from app.services.order_design import advance_if_all_approved
+
+        advance_if_all_approved(db, user, o, ip=ip,
+                                why="All remaining products already have an approved design (after the order was changed).")
 
 
 def _approvers(db: Session) -> list[User]:

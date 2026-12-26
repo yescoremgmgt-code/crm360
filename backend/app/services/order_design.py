@@ -124,6 +124,29 @@ def _refresh(o: SalesOrder) -> None:
         o.stage_status = "matter_received"
 
 
+def advance_if_all_approved(db: Session, user: User | None, o: SalesOrder, *, why: str, ip: str | None = None) -> bool:
+    """v2.93 (Boss, 26 Dec 2026): an order whose every remaining product already has an approved design moves on
+    to Sales review — e.g. after a not-yet-approved product was deleted from the order (SO-0183)."""
+    db.flush()
+    db.refresh(o)
+    its = items_of(o)
+    if o.stage != "designing" or not its:
+        return False
+    if not all(it.design is not None and it.design.status == "approved" for it in its):
+        return False
+    before = (o.stage, o.stage_status)
+    o.design_approved_at = o.design_approved_at or utcnow()
+    o.stage, o.stage_status = "sales_review", "pending_review"
+    _refresh(o)
+    base._event(db, o, user, "order.customer_approved", remarks=why, frm=before, ip=ip,
+                details={"products": ", ".join(item_label(it) for it in its), "automatic": True})
+    if o.salesperson_id:
+        base._notify(db, [o.salesperson_id], type="order.customer_approved",
+                     title=f"All designs approved — {o.order_code}",
+                     body="Please review the order and approve it for plate.", order=o, actor=user)
+    return True
+
+
 def items_out(db: Session, o: SalesOrder) -> list[dict]:
     pend = {p.item_id: p.id for p in db.scalars(select(OrderDesignPermission).where(
         OrderDesignPermission.order_id == o.id, OrderDesignPermission.status == "pending"))}
