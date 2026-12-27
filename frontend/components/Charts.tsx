@@ -74,18 +74,26 @@ export function ChartCard({ title, subtitle, children, actions }: { title: strin
 }
 
 /** Grouped (or stacked) vertical bars per category, e.g. per employee. */
+/** v2.94: with upright labels, show every label up to ~35 bars, then every 2nd / 3rd … so they never overlap. */
+function everyNth(n: number): number {
+  return n <= 35 ? 0 : Math.ceil(n / 35) - 1;
+}
+
 export function CategoryBars({
   data,
   category,
   series,
   stacked = false,
   height = 260,
+  verticalLabels = false,
 }: {
   data: Row[];
   category: string;
   series: SeriesDef[];
   stacked?: boolean;
   height?: number;
+  /** v2.94: labels under the bars stand upright (many dates) */
+  verticalLabels?: boolean;
 }) {
   if (data.length === 0) return <p className="py-10 text-center text-sm text-slate-500">No data for this period.</p>;
   return (
@@ -93,9 +101,12 @@ export function CategoryBars({
       <LegendRow series={series} />
       <div style={{ height }} role="img" aria-label={`Chart of ${series.map((s) => s.label).join(", ")} by ${category}`}>
         <ResponsiveContainer width="100%" height="100%">
-          <BarChart data={data} margin={{ top: 4, right: 4, bottom: 0, left: -18 }} barGap={2} barCategoryGap="24%">
+          <BarChart data={data} margin={{ top: 4, right: 4, bottom: verticalLabels ? 8 : 0, left: -18 }} barGap={2} barCategoryGap="24%">
             <CartesianGrid vertical={false} stroke={GRID} />
-            <XAxis dataKey={category} {...AXIS} interval={0} tickFormatter={(v: unknown) => {
+            <XAxis dataKey={category} {...AXIS} interval={verticalLabels ? everyNth(data.length) : 0}
+              angle={verticalLabels ? -90 : 0} textAnchor={verticalLabels ? "end" : "middle"}
+              height={verticalLabels ? 56 : 30} dy={verticalLabels ? 4 : 0}
+              tickFormatter={(v: unknown) => {
                 const t = String(v);
                 return t.length > 12 ? `${t.slice(0, 11)}…` : t;
               }} />
@@ -171,11 +182,13 @@ export function TrendLines({
   x,
   series,
   xFormat,
+  verticalLabels = false,
 }: {
   data: Row[];
   x: string;
   series: SeriesDef[];
   xFormat: (v: string) => string;
+  verticalLabels?: boolean; // v2.94
 }) {
   if (data.length === 0) return <p className="py-10 text-center text-sm text-slate-500">No data for this period.</p>;
   return (
@@ -183,9 +196,14 @@ export function TrendLines({
       <LegendRow series={series} />
       <div style={{ height: 240 }} role="img" aria-label="Trend over time">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={data} margin={{ top: 6, right: 8, bottom: 0, left: -18 }}>
+          <LineChart data={data} margin={{ top: 6, right: 8, bottom: verticalLabels ? 8 : 0, left: -18 }}>
             <CartesianGrid vertical={false} stroke={GRID} />
-            <XAxis dataKey={x} {...AXIS} tickFormatter={(v: unknown) => xFormat(String(v))} minTickGap={24} />
+            {verticalLabels ? (
+              <XAxis dataKey={x} {...AXIS} tickFormatter={(v: unknown) => xFormat(String(v))} interval={everyNth(data.length)}
+                angle={-90} textAnchor="end" height={56} dy={4} />
+            ) : (
+              <XAxis dataKey={x} {...AXIS} tickFormatter={(v: unknown) => xFormat(String(v))} minTickGap={24} />
+            )}
             <YAxis {...AXIS} allowDecimals={false} />
             <Tooltip cursor={{ stroke: "#a3a29c", strokeDasharray: "3 3" }} content={<TooltipBox labelFormat={xFormat} />} />
             {series.map((s) => (

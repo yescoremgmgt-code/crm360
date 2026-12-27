@@ -120,7 +120,8 @@ def production_can_view(user: User, o: SalesOrder) -> bool:
 
 
 def can_update(user: User, process: str) -> bool:
-    return base.has_role(user, PROCESSES[process]["role"])
+    # v2.94 (Boss, 27 Dec 2026): Lallan Sir (plate role) may also fill in every production step
+    return base.has_role(user, PROCESSES[process]["role"]) or base.has_role(user, "plate")
 
 
 # ----------------------------------------------------------------------------- v2.80: pocket & clipping work list
@@ -706,6 +707,40 @@ async def upload_final_copy(db: Session, user: User, o: SalesOrder, uploads: lis
                  body=f"{o.product} × {o.quantity}. {len(names)} image(s) from {user.full_name}.", order=o, actor=user)
     db.flush()
     return o
+
+
+def final_copies_waiting(db: Session, user: User) -> list[dict]:
+    """v2.94 (Boss, 27 Dec 2026): final copies waiting for Lallan Sir's approval — for his big pop-up in the CRM
+    and his Windows desktop alert box. Empty for anyone else."""
+    from app.models import OrderEvent, OrderFile
+
+    if not plate_approver(user):
+        return []
+    orders = list(db.scalars(select(SalesOrder).where(
+        SalesOrder.stage == "plate", SalesOrder.stage_status.in_((FINAL_REVIEW, AWAITING_APPROVAL)))))
+    if not orders:
+        return []
+    ids = [o.id for o in orders]
+    since: dict[int, object] = {}
+    for e in db.scalars(select(OrderEvent).where(OrderEvent.order_id.in_(ids),
+                                                 OrderEvent.action == "order.final_copy_uploaded").order_by(OrderEvent.id)):
+        since[e.order_id] = e.created_at
+    imgs: dict[int, list[dict]] = {}
+    for f in db.scalars(select(OrderFile).where(OrderFile.order_id.in_(ids), OrderFile.category == "final_copy",
+                                                OrderFile.deleted_at.is_(None)).order_by(OrderFile.id)):
+        imgs.setdefault(f.order_id, []).append({"id": f.id, "name": f.original_filename, "type": f.content_type})
+    names = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_({o.designer_id for o in orders if o.designer_id})))}
+    area = "admin" if base.is_admin(user) else "employee"
+    now = utcnow()
+    out = []
+    for o in orders:
+        t = since.get(o.id) or o.stage_entered_at or now
+        out.append({"order_id": o.id, "order_code": o.order_code, "customer": o.customer_name, "product": o.product,
+                    "quantity": o.quantity, "unit": o.unit, "designer": names.get(o.designer_id) or "-",
+                    "since": t.isoformat(), "waiting_minutes": max(0, int((now - t).total_seconds() // 60)),
+                    "images": imgs.get(o.id, []), "link": f"/{area}/orders/{o.id}"})
+    out.sort(key=lambda x: x["since"])
+    return out
 
 
 def can_remove_final_copy(user: User, o: SalesOrder, f) -> bool:

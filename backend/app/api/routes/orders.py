@@ -1067,6 +1067,12 @@ def remove_final_copy(order_id: int, file_id: int, payload: RemoveFinalIn, reque
     return _out(db, user, o)
 
 
+@router.get("/plate/awaiting-approval")
+def plate_awaiting(user: CurrentUser, db: DbDep) -> list[dict]:
+    """v2.94: final copies waiting for Lallan Sir (his big pop-up). Empty for everyone else."""
+    return prod.final_copies_waiting(db, user)
+
+
 @router.get("/plate/ready")
 def plate_ready(user: CurrentUser, db: DbDep) -> list[dict]:
     """v2.76: the Designer In-charge's "Ready to send plate" list."""

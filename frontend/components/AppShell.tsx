@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 
 import { useAuth } from "@/components/AuthProvider";
 import { ChatBubble } from "@/components/ChatBubble";
+import { FinalCopyAlert } from "@/components/FinalCopyAlert";
 import { VersionWatcher } from "@/components/VersionWatcher";
 import { applyMenuPrefs, MenuCustomizer, useMenuPrefs, type MenuPrefs } from "@/components/MenuCustomizer";
 import { NotificationBell } from "@/components/NotificationBell";
@@ -267,6 +268,7 @@ export function AppShell({ nav: fullNav, children }: { nav: NavItem[]; children:
           {children}
         </main>
         <ChatBubble />
+        <FinalCopyAlert />
       </div>
     </div>
   );

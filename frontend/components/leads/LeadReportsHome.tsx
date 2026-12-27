@@ -109,11 +109,11 @@ export function LeadReportsHome({ base }: { base: "/admin/lead-reports" | "/empl
 
       <div className="mb-4 grid gap-4 lg:grid-cols-2">
         <ChartCard title="Leads per 24 hours" subtitle={`By platform · each bar starts ${cfg.cutoff_time} that day`}>
-          <CategoryBars data={series.map((d) => ({ ...d, day: dayLabel(d.day) }))} category="day" stacked
+          <CategoryBars data={series.map((d) => ({ ...d, day: dayLabel(d.day) }))} category="day" stacked verticalLabels height={300}
             series={[{ key: "Meta", label: "Meta", color: SERIES[0] }, { key: "Google", label: "Google", color: SERIES[1] }, { key: "Website", label: "Website", color: SERIES[2] }]} />
         </ChartCard>
         <ChartCard title="Cost per lead (₹)" subtitle="All platforms together">
-          <TrendLines data={series} x="day" xFormat={dayLabel} series={[{ key: "CPL", label: "Cost per lead", color: SERIES[0] }]} />
+          <TrendLines data={series} x="day" xFormat={dayLabel} verticalLabels series={[{ key: "CPL", label: "Cost per lead", color: SERIES[0] }]} />
         </ChartCard>
       </div>
 

@@ -137,8 +137,12 @@ def alerts(db: Session, user: User) -> dict:
                             "designer_phone": d.phone if d else None,
                             "late_minutes": max(1, int((now - o.call_due_at).total_seconds() // 60)),
                             "link": f"/{area}/orders/{o.id}"})
+    from app.services import order_production as prod
+
+    approvals = [{k: a[k] for k in ("order_id", "order_code", "customer", "designer", "waiting_minutes", "link")}
+                 | {"images": len(a["images"])} for a in prod.final_copies_waiting(db, user)]  # v2.94: Lallan Sir
     return {"name": user.full_name, "server_time": now.isoformat(), "office_open": office_open(now),
-            "calls": out_calls, "escalations": out_esc}
+            "calls": out_calls, "escalations": out_esc, "approvals": approvals}
 
 
 def log_call(db: Session, user: User, order_id: int, outcome: str, remarks: str, *, ip: str | None) -> None:

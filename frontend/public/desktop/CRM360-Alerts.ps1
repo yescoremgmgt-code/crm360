@@ -5,6 +5,7 @@
 #   - Designers: each new order's client call with a live countdown (office hours 10 AM - 7 PM).
 #     It stays until the call is logged (here or in the CRM).
 #   - Lallan Sir / the Boss: every missed client call, until the designer logs it.
+#   - Lallan Sir (v2.94): every final copy waiting for his approval, until he approves or sends it back.
 # Free; uses only what comes with Windows 10/11 (PowerShell 5.1 + WPF). Installed by Install-CRM360-Alerts.cmd.
 # Settings: %LOCALAPPDATA%\CRM360Alerts\config.json (the link code is encrypted for this Windows user only).
 # =============================================================================
@@ -242,6 +243,23 @@ function global:Add-EscalationCard($a) {
     $global:stack.Children.Add($card) | Out-Null
 }
 
+# v2.94: Lallan Sir - a final copy is waiting for his approval
+function global:Add-ApprovalCard($a) {
+    $parts = New-Card "#4F46E5" "#EEF2FF"; $card = $parts[0]; $p = $parts[1]
+    $w = [int]$a.waiting_minutes
+    $wt = if ($w -ge 60) { "" + [math]::Floor($w / 60) + " h " + ($w % 60) + " min" } else { "" + $w + " min" }
+    $p.Children.Add((New-Text ("FINAL COPY TO APPROVE - waiting " + $wt) 12 "#4338CA" "Bold")) | Out-Null
+    $p.Children.Add((New-Text "$($a.order_code)  |  $($a.customer)" 15 "#0F172A" "Bold")) | Out-Null
+    $p.Children.Add((New-Text ("Designer: " + $a.designer + "  -  " + $a.images + " image(s)") 12 "#334155" $null)) | Out-Null
+    $row = New-Object System.Windows.Controls.WrapPanel; $row.Margin = "0,8,0,0"
+    $b = New-Btn "Review now" "#4F46E5" "#FFFFFF"
+    $link = [string]$a.link
+    $b.Add_Click({ Open-Link $link }.GetNewClosure())
+    $row.Children.Add($b) | Out-Null
+    $p.Children.Add($row) | Out-Null
+    $global:stack.Children.Add($card) | Out-Null
+}
+
 function global:Add-InfoCard([string]$text) {
     $parts = New-Card "#94A3B8" "#F8FAFC"; $card = $parts[0]; $p = $parts[1]
     $p.Children.Add((New-Text $text 12 "#334155" $null)) | Out-Null
@@ -271,7 +289,8 @@ function global:Refresh-Alerts {
     $global:OfficeOpen = [bool]$r.office_open
     $calls = @($r.calls | Where-Object { $null -ne $_ })
     $escs = @($r.escalations | Where-Object { $null -ne $_ })
-    $sig = (@($escs | ForEach-Object { "e$($_.order_id):$($_.late_minutes)" }) + @($calls | ForEach-Object { "c$($_.order_id)" })) -join ","
+    $apps = @($r.approvals | Where-Object { $null -ne $_ })
+    $sig = (@($apps | ForEach-Object { "a$($_.order_id):$([math]::Floor([int]$_.waiting_minutes / 10))" }) + @($escs | ForEach-Object { "e$($_.order_id):$($_.late_minutes)" }) + @($calls | ForEach-Object { "c$($_.order_id)" })) -join ","
     $new = $false
     if ($sig -eq $global:Shown) {
         # same alerts: just re-sync the countdowns (keeps what is being typed)
@@ -282,6 +301,11 @@ function global:Refresh-Alerts {
     } else {
         $global:Shown = $sig
         $global:stack.Children.Clear(); $global:Timers = @{}
+        foreach ($a in $apps) {
+            Add-ApprovalCard $a
+            $k = "a" + $a.order_id
+            if (-not $global:Known.ContainsKey($k)) { $global:Known[$k] = 1; $new = $true }
+        }
         foreach ($a in $escs) {
             Add-EscalationCard $a
             $k = "e" + $a.order_id
