@@ -94,6 +94,9 @@ def _post_form(url: str, data: dict) -> dict:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         body = e.read().decode(errors="replace")[:300]
+        if "invalid_grant" in body:  # v2.95: the company Gmail connection expired or was removed
+            raise ServiceError("The company Gmail connection has expired. The Boss must reconnect it: Settings → "
+                               "Email & Drive → Disconnect → Connect Google. Then send again.") from e
         raise ServiceError(f"Google refused: {body}") from e
 
 
