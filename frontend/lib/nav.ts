@@ -97,6 +97,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "All Tasks", href: "/admin/tasks", icon: ListChecks },
   { label: "Team today", href: "/admin/team-today", icon: CalendarCheck }, // v2.75
   { label: "Ready to send plate", href: "/admin/plate-ready", icon: Send }, // v2.76
+  { label: "Transport charges", href: "/admin/freight", icon: Truck }, // v2.96
   { label: "My Tasks", href: "/admin/my-tasks", icon: ClipboardList },
   { label: "Lead Reports", href: "/admin/lead-reports", icon: TrendingUp },
   { label: "Sales Orders", href: "/admin/orders", icon: ReceiptText },
@@ -163,6 +164,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Designers Board", href: "/employee/boards/designers", icon: Palette, roles: ["management", "designer_incharge"] },
   { label: "Plates Board", href: "/employee/boards/plates", icon: Layers, roles: ["management", "designer_incharge", "plate"] }, // v2.90
   { label: "Ready to send plate", href: "/employee/plate-ready", icon: Send, roles: ["designer_incharge"] }, // v2.76
+  { label: "Transport charges", href: "/employee/freight", icon: Truck, roles: ["dispatch", "management", "accounts"] }, // v2.96
   { label: "My Board", href: "/employee/boards/my-design", icon: Palette, roles: ["designer"] }, // v2.55: own jobs
   { label: "My Plates", href: "/employee/boards/my-plates", icon: Layers, roles: ["designer"] }, // v2.90
   { label: "Attendance record", href: "/employee/attendance", icon: CalendarCheck, roles: ["management", "designer_incharge"] }, // v2.50 / v2.52

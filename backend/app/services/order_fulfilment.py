@@ -287,6 +287,17 @@ def update_dispatch(db: Session, user: User, o: SalesOrder, data: dict, *, ip: s
     order = list(DISPATCH_STATUSES)
     current = o.dispatch_status or "ready"
     status = data.get("status") or current
+    # v2.96: transport / courier charges — compulsory when the order is marked dispatched
+    from app.services import freight as fr
+
+    f_amt, f_by, f_dc = data.pop("freight_amount", None), data.pop("freight_paid_by", None), data.pop("delivery_charges", None)
+    freight_changed = False
+    if f_amt is not None:
+        freight_changed = fr.apply_freight(db, user, o, amount=f_amt, paid_by=f_by, dc=f_dc, ip=ip, check_perm=False)
+    if (status in DISPATCH_STATUSES and order.index(status) >= order.index("dispatched")
+            and order.index(current) < order.index("dispatched") and o.freight_amount is None and o.order_type != "digital"):
+        raise ServiceError("Enter the transport / courier charges (₹, 0 for self pickup) to mark it dispatched.",
+                           field="freight_amount")
     if status not in DISPATCH_STATUSES:
         raise ServiceError("Unknown dispatch status.", field="status")
     if order.index(status) < order.index(current):
@@ -337,6 +348,8 @@ def update_dispatch(db: Session, user: User, o: SalesOrder, data: dict, *, ip: s
             changes.append({"field": k, "label": DISPATCH_FIELDS[k], "old": _fmt(old), "new": _fmt(new)})
             setattr(o, k, new)
     if not changes:
+        if freight_changed:
+            return o
         raise ServiceError("Nothing was changed.")
 
     now = utcnow()

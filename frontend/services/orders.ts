@@ -600,6 +600,13 @@ export const ordersService = {
     api<FulfilmentOverview>(`/orders/${id}/packaging`, { method: "POST", body }),
   decideDispatch: (id: number, approve: boolean, reason: string) =>
     api<FulfilmentOverview>(`/orders/${id}/dispatch-approval`, { method: "POST", body: { approve, reason: reason || null } }),
+  // v2.96: transport / courier charges
+  setFreight: (id: number, body: { freight_amount: number; freight_paid_by?: string | null; delivery_charges?: string | null }) =>
+    api<FulfilmentOverview>(`/orders/${id}/freight`, { method: "POST", body }),
+  settleFreight: (id: number, body: { settled_on?: string | null; mode: string; reference?: string | null; note?: string | null }) =>
+    api<FulfilmentOverview>(`/orders/${id}/freight/settle`, { method: "POST", body }),
+  undoFreight: (id: number, reason: string) =>
+    api<FulfilmentOverview>(`/orders/${id}/freight/undo`, { method: "POST", body: { reason } }),
   updateDispatch: (id: number, body: DispatchUpdate) =>
     api<FulfilmentOverview>(`/orders/${id}/dispatch`, { method: "POST", body }),
   payments: (id: number) => api<PaymentSummary>(`/orders/${id}/payments`),
@@ -762,6 +769,18 @@ export interface DispatchUpdate {
   dispatch_remarks?: string | null;
   delivered_on?: string | null;
   received_by?: string | null;
+  freight_amount?: number | null; // v2.96
+  freight_paid_by?: "client" | "us" | null;
+  delivery_charges?: string | null;
+}
+
+/** v2.96: transport / courier charges split by the order's delivery charges. */
+export interface Freight {
+  amount: Money; delivery_charges: string | null; delivery_charges_label: string | null;
+  paid_by: "client" | "us" | null; paid_by_label: string | null; our_share: Money; client_share: Money;
+  direction: "we_pay_client" | "client_pays_us" | "none" | null; balance: Money; balance_label: string | null;
+  settled: boolean; settled_on: string | null; settle_mode: string | null; settle_ref: string | null;
+  settle_note: string | null; entered_at: string | null;
 }
 
 export interface FulfilmentOverview {
@@ -819,6 +838,9 @@ export interface FulfilmentOverview {
     delivered_at: string | null;
     completed_at: string | null;
     by: UserBrief | null;
+    freight?: Freight | null; // v2.96
+    can_freight?: boolean;
+    can_settle?: boolean;
   };
   dispatch_statuses: { key: string; label: string }[];
 }

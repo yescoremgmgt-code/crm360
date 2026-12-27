@@ -51,6 +51,7 @@ from app.schemas.orders import (
 )
 from app.schemas.task import UserBrief
 from app.services.order_analytics import local_date as order_local_date
+from app.services import freight as fr
 from app.services import order_boards as boards
 from app.services import order_design as design
 from app.services import order_fulfilment as ful
@@ -1192,9 +1193,71 @@ def _fulfilment(db, user: User, o: SalesOrder) -> FulfilmentOverview:
             dispatch_quantity=o.dispatch_quantity, delivery_address=o.delivery_address, remarks=o.dispatch_remarks,
             dispatched_at=o.dispatched_at, delivered_on=o.delivered_on, received_by=o.received_by,
             delivered_at=o.delivered_at, completed_at=o.completed_at, by=b(o.dispatch_by_id),
+            freight=fr.split(o), can_freight=fr.can_enter(user, o), can_settle=fr.can_settle(user),
         ),
         dispatch_statuses=[StatusOption(key=k, label=v) for k, v in ful.DISPATCH_STATUSES.items()],
     )
+
+
+class FreightIn(BaseModel):  # v2.96
+    freight_amount: Decimal = Field(ge=0, le=1000000)
+    freight_paid_by: str | None = Field(default=None, pattern="^(client|us)$")
+    delivery_charges: str | None = Field(default=None, pattern="^(50_off|100_off|client_side)$")
+
+
+class FreightSettleIn(BaseModel):
+    settled_on: date | None = None
+    mode: str = Field(pattern="^(upi|bank|cash|adjusted|other)$")
+    reference: str | None = Field(default=None, max_length=120)
+    note: str | None = Field(default=None, max_length=1000)
+
+
+class FreightUndoIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/orders/{order_id}/freight", response_model=FulfilmentOverview)
+def set_freight(order_id: int, payload: FreightIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.96: transport / courier charges for a dispatched order (also for older orders)."""
+    o = svc.get_order(db, user, order_id)
+    if not fr.apply_freight(db, user, o, amount=payload.freight_amount, paid_by=payload.freight_paid_by,
+                            dc=payload.delivery_charges, ip=client_ip(request)):
+        raise ServiceError("Nothing was changed.")
+    db.commit()
+    return _fulfilment(db, user, o)
+
+
+@router.post("/orders/{order_id}/freight/settle", response_model=FulfilmentOverview)
+def settle_freight(order_id: int, payload: FreightSettleIn, request: Request, user: CurrentUser, db: DbDep):
+    o = svc.get_order(db, user, order_id)
+    fr.settle(db, user, o, settled_on=payload.settled_on, mode=payload.mode, ref=payload.reference,
+              note=payload.note, ip=client_ip(request))
+    db.commit()
+    return _fulfilment(db, user, o)
+
+
+@router.post("/orders/{order_id}/freight/undo", response_model=FulfilmentOverview)
+def undo_freight(order_id: int, payload: FreightUndoIn, request: Request, user: CurrentUser, db: DbDep):
+    o = svc.get_order(db, user, order_id)
+    fr.undo_settle(db, user, o, reason=payload.reason, ip=client_ip(request))
+    db.commit()
+    return _fulfilment(db, user, o)
+
+
+@router.get("/freight")
+def freight_register(user: CurrentUser, db: DbDep, start: date | None = None, end: date | None = None,
+                     status: str | None = Query(default=None, pattern="^(pending|settled|nothing_due)$"),
+                     q: str | None = None) -> dict:
+    return jsonable_encoder(fr.register(db, user, start=start, end=end, status=status, q=q))
+
+
+@router.get("/freight/export")
+def freight_export(user: CurrentUser, db: DbDep, start: date | None = None, end: date | None = None,
+                   status: str | None = Query(default=None, pattern="^(pending|settled|nothing_due)$"),
+                   q: str | None = None):
+    data = fr.register_xlsx(db, user, start=start, end=end, status=status, q=q)
+    return Response(content=data, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": 'attachment; filename="freight-register.xlsx"'})
 
 
 @router.get("/orders/{order_id}/fulfilment", response_model=FulfilmentOverview)

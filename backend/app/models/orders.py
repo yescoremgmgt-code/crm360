@@ -215,6 +215,17 @@ class SalesOrder(Base):
     dispatch_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     delivered_on: Mapped[date | None] = mapped_column(Date)
     received_by: Mapped[str | None] = mapped_column(String(120))
+    # v2.96 (Boss, 27 Dec 2026): transport / courier charges at dispatch and who owes whom (by delivery charges)
+    freight_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
+    freight_paid_by: Mapped[str | None] = mapped_column(String(10))  # client | us — who paid the transporter
+    freight_entered_by_id: Mapped[int | None] = mapped_column(BigInteger)
+    freight_entered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    freight_settled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    freight_settled_by_id: Mapped[int | None] = mapped_column(BigInteger)
+    freight_settled_on: Mapped[date | None] = mapped_column(Date)
+    freight_settle_mode: Mapped[str | None] = mapped_column(String(30))
+    freight_settle_ref: Mapped[str | None] = mapped_column(String(120))
+    freight_settle_note: Mapped[str | None] = mapped_column(Text)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

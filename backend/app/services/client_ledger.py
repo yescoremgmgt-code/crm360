@@ -175,6 +175,32 @@ def ledger(db: Session, user: User, phone: str) -> dict:
             "details": f"Payment received — {MODES.get(p.mode, p.mode)}" + (f" · Ref {p.reference}" if p.reference else ""),
             "status": PAY_STATUS.get(p.status, p.status), "debit": ZERO, "credit": Decimal(p.amount),
         }))
+    # v2.96: transport / courier charges split by delivery charges (refund we owe, or freight the client owes)
+    from app.services import freight as fr
+
+    for o in orders:
+        if o.stage == "cancelled" or o.freight_amount is None:
+            continue
+        sp = fr.split(o)
+        if not sp["balance"] or sp["direction"] not in ("we_pay_client", "client_pays_us"):
+            continue
+        we_pay = sp["direction"] == "we_pay_client"
+        day = o.dispatch_date or _day(o)
+        entries.append((day, 3, {
+            "kind": "freight", "ref": o.order_code, "order_id": o.id,
+            "details": f"Transport ₹{sp['amount']:,.0f} ({sp['delivery_charges_label']}) — "
+                       + ("our share, refund due to the client" if we_pay else "client's share, paid by us"),
+            "status": "Settled" if sp["settled"] else "Pending",
+            "debit": ZERO if we_pay else sp["balance"], "credit": sp["balance"] if we_pay else ZERO,
+        }))
+        if sp["settled"]:
+            entries.append((o.freight_settled_on or day, 4, {
+                "kind": "freight", "ref": o.order_code, "order_id": o.id,
+                "details": ("Transport refund paid to the client" if we_pay else "Transport share received from the client")
+                           + (f" — {sp['settle_mode']}" if sp["settle_mode"] else "")
+                           + (f" · Ref {sp['settle_ref']}" if sp["settle_ref"] else ""),
+                "status": "Settled", "debit": sp["balance"] if we_pay else ZERO, "credit": ZERO if we_pay else sp["balance"],
+            }))
     entries.sort(key=lambda e: (e[0], e[1]))
     bal = ZERO
     rows = []
@@ -199,11 +225,13 @@ def ledger(db: Session, user: User, phone: str) -> dict:
             "bill_no": b.invoice_no if b else None, "bill_id": b.id if b else None,
         })
     debit = orders_total + loose_bills
+    freight_net = sum((r["debit"] - r["credit"] for r in rows if r["kind"] == "freight"), ZERO)  # v2.96
     return {
         "client": client, "entries": rows, "orders": per_order,
         "totals": {"orders": orders_total, "bills_without_order": loose_bills, "debit": debit,
                    "received": received, "verified": verified, "waiting_check": received - verified,
-                   "outstanding": debit - received, "outstanding_verified": debit - verified,
+                   "outstanding": debit - received + freight_net, "outstanding_verified": debit - verified + freight_net,
+                   "freight": freight_net,
                    "order_count": sum(1 for o in orders if o.stage != "cancelled"),
                    "bill_count": sum(1 for b in bills if b.status == "issued")},
         "as_of": datetime.now(IST).date(),

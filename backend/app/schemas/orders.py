@@ -632,6 +632,10 @@ class DispatchIn(BaseModel):
     dispatch_remarks: str | None = Field(default=None, max_length=2000)
     delivered_on: date | None = None
     received_by: str | None = Field(default=None, max_length=120)
+    # v2.96: transport / courier charges
+    freight_amount: Decimal | None = Field(default=None, ge=0, le=1000000)
+    freight_paid_by: str | None = Field(default=None, pattern="^(client|us)$")
+    delivery_charges: str | None = Field(default=None, pattern="^(50_off|100_off|client_side)$")
 
 
 class PackagingOut(BaseModel):
@@ -685,6 +689,9 @@ class DispatchOut(BaseModel):
     delivered_at: datetime | None
     completed_at: datetime | None
     by: UserBrief | None
+    freight: dict | None = None  # v2.96: amount, split and settlement
+    can_freight: bool = False
+    can_settle: bool = False
 
 
 class FulfilmentOverview(BaseModel):
