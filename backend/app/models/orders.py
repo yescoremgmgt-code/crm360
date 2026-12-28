@@ -226,6 +226,13 @@ class SalesOrder(Base):
     freight_settle_mode: Mapped[str | None] = mapped_column(String(30))
     freight_settle_ref: Mapped[str | None] = mapped_column(String(120))
     freight_settle_note: Mapped[str | None] = mapped_column(Text)
+    # v2.97 (Boss, 28 Dec 2026): plate designers, paired plate proofs, edits after design approval
+    plate_designer_id: Mapped[int | None] = mapped_column(BigInteger)
+    plate_pair_id: Mapped[int | None] = mapped_column(BigInteger)
+    plate_edit_changes: Mapped[list | None] = mapped_column(JSONB)
+    plate_edit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plate_edit_ack_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    plate_edit_ack_by_id: Mapped[int | None] = mapped_column(BigInteger)
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

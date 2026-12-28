@@ -162,11 +162,11 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Vendors Board", href: "/employee/boards/vendors", icon: Truck, roles: ["management"] },
   // v2.80: hidden for now: { label: "Paper Stock", href: "/employee/paper-stock", icon: Boxes, roles: ["paper"] },
   { label: "Designers Board", href: "/employee/boards/designers", icon: Palette, roles: ["management", "designer_incharge"] },
-  { label: "Plates Board", href: "/employee/boards/plates", icon: Layers, roles: ["management", "designer_incharge", "plate"] }, // v2.90
-  { label: "Ready to send plate", href: "/employee/plate-ready", icon: Send, roles: ["designer_incharge"] }, // v2.76
+  { label: "Plates Board", href: "/employee/boards/plates", icon: Layers, roles: ["management", "designer_incharge", "plate", "plate_designer"] }, // v2.90, v2.97
+  { label: "Ready to send plate", href: "/employee/plate-ready", icon: Send, roles: ["designer_incharge", "plate_designer"] }, // v2.76, v2.97
   { label: "Transport charges", href: "/employee/freight", icon: Truck, roles: ["dispatch", "management", "accounts"] }, // v2.96
   { label: "My Board", href: "/employee/boards/my-design", icon: Palette, roles: ["designer"] }, // v2.55: own jobs
-  { label: "My Plates", href: "/employee/boards/my-plates", icon: Layers, roles: ["designer"] }, // v2.90
+  { label: "My Plates", href: "/employee/boards/my-plates", icon: Layers, roles: ["plate_designer"] }, // v2.90; v2.97 plate designers
   { label: "Attendance record", href: "/employee/attendance", icon: CalendarCheck, roles: ["management", "designer_incharge"] }, // v2.50 / v2.52
   { label: "Bills", href: "/employee/bills", icon: FileText, roles: ["salesperson", "management"] },
   { label: "Client ledger", href: "/employee/ledger", icon: BookOpen, roles: ["management", "accounts"] }, // v2.54

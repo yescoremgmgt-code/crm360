@@ -152,7 +152,7 @@ export function OrderForm({
   }
   const [remarks, setRemarks] = useState("");
   // v2.45: a salesperson modifying with an approved request — the approved reason is used, a note is optional
-  const spApproved = mode === "modify" && !!order?.can.modify_by_request;
+  const spApproved = mode === "modify" && (!!order?.can.modify_by_request || !!order?.can.modify_review); // v2.97
   const spFree = mode === "modify" && !!order?.can.modify_free; // v2.73
   const [salespersonId, setSalespersonId] = useState("");
   const [error, setError] = useState<string | null>(null);

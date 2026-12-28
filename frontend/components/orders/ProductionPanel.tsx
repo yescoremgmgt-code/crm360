@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw, Send, Trash2, ZoomIn } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, Factory, Layers, Lock, RotateCcw, Send, Trash2, ZoomIn } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useCallback, useEffect, useState, type ClipboardEvent, type Dispatch, type SetStateAction } from "react";
@@ -172,6 +172,7 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
         </div>
       ) : null)}
       {error && <div className="mb-2"><Alert>{error}</Alert></div>}
+      {order.stage === "plate" && order.plate_info && <PlateInfoBox order={order} onDone={onDone} />}
       {order.stage === "plate" && ["final_copy_needed", "final_copy_review"].includes(order.stage_status) && (
         <FinalCopyBox order={order} onDone={onDone} />
       )}
@@ -315,9 +316,13 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0); // v2.92: reload the images after one is removed
+  const pairId = order.plate_info?.pair?.id ?? null; // v2.97: the linked order's shared final copy shows here too
   useEffect(() => {
-    ordersService.files(order.id).then((l) => setFiles(l.filter((f) => f.category === "final_copy"))).catch(() => undefined);
-  }, [order.id, order.stage_status, tick]);
+    const ids = [order.id, ...(pairId ? [pairId] : [])];
+    Promise.all(ids.map((i) => ordersService.files(i).catch(() => [] as OrderFile[])))
+      .then((ls) => setFiles(ls.flat().filter((f) => f.category === "final_copy")))
+      .catch(() => undefined);
+  }, [order.id, order.stage_status, tick, pairId]);
   const removed = (o: Order) => { setTick((t) => t + 1); onDone(o); };
   const canUpload = !!order.can.final_copy_upload;
   const [view, setView] = useState<number | null>(null);
@@ -397,6 +402,38 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
   );
 }
 
+/** v2.97: plate designer, linked order (one plate proof) and changes made after design approval. */
+function PlateInfoBox({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
+  const p = order.plate_info!;
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  return (
+    <div className="mb-3 space-y-2">
+      <p className="text-xs text-slate-600">Plate designer: <b>{p.plate_designer ?? "—"}</b>
+        {p.pair ? <> · <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700">One plate proof with {p.pair.order_code} ({p.pair.customer_name})</span></>
+          : <> · {p.products} product{p.products === 1 ? "" : "s"} → {p.proofs} plate proof{p.proofs === 1 ? "" : "s"}{p.left_to_pair ? <b className="text-amber-700"> · 1 left to pair (link it on the Plates board)</b> : null}</>}
+      </p>
+      {p.edited && (
+        <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">
+          <b className="flex items-center gap-1.5"><AlertTriangle className="h-4 w-4" aria-hidden /> This order was edited after design approval — check carefully before making the plate proof.</b>
+          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
+            {p.edit_changes.map((c, i) => <li key={i}>{c.label}: <s>{c.old ?? "—"}</s> → <b>{c.new ?? "—"}</b> <span className="text-red-600/70">({c.by}, {formatDateTime(c.at)})</span></li>)}
+          </ul>
+          {p.can_ack && (
+            <div className="mt-2 flex items-center gap-2">
+              <Button variant="danger" loading={busy} onClick={async () => {
+                setBusy(true); setErr(null);
+                try { onDone(await ordersService.plateEditChecked(order.id)); } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+              }}>I&apos;ve checked the changes</Button>
+              {err && <span className="text-xs">{err}</span>}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** v2.92 (Boss, 25 Dec 2026): take a wrong / extra final-copy image out before Lallan Sir approves (reason needed). */
 function RemoveFinal({ order, file, onDone }: { order: Order; file: OrderFile; onDone: (o: Order) => void }) {
   const [open, setOpen] = useState(false);
@@ -408,7 +445,7 @@ function RemoveFinal({ order, file, onDone }: { order: Order; file: OrderFile; o
     setBusy(true);
     setErr(null);
     try {
-      onDone(await ordersService.removeFinalCopy(order.id, file.id, reason.trim()));
+      onDone(await ordersService.removeFinalCopy(file.order_id ?? order.id, file.id, reason.trim()));
       setOpen(false);
     } catch (e) {
       setErr(errorMessage(e));

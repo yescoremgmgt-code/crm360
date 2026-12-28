@@ -129,6 +129,7 @@ export interface OrderPermissions {
   decide_modify?: boolean; // v2.45: the Boss / Satish / Lalan approve or reject it
   modify_by_request?: boolean; // v2.45: this salesperson may modify now (approved, one save today)
   modify_free?: boolean; // v2.73: the salesperson's first change — no approval needed
+  modify_review?: boolean; // v2.97: free edits during Sales review
   set_pay_later?: boolean; // v2.37
   change_salesperson?: boolean; // v2.22
   plate: boolean;
@@ -158,6 +159,15 @@ type DetailFields = Required<
   >
 >;
 
+/** v2.97: plate designer, linked order (one plate proof), changes made after design approval. */
+export interface PlateEdit { label: string | null; old: string | null; new: string | null; by: string; at: string }
+export interface PlateInfo {
+  plate_designer_id: number | null; plate_designer: string | null;
+  pair: { id: number; order_code: string; customer_name: string } | null;
+  edited: boolean; edit_changes: PlateEdit[]; edit_at: string | null;
+  products: number; proofs: number; left_to_pair: number; can_manage: boolean; can_ack: boolean;
+}
+
 export interface Order extends OrderListItem, DetailFields {
   items: OrderItem[];
   tax_mode: TaxMode | null;
@@ -181,6 +191,7 @@ export interface Order extends OrderListItem, DetailFields {
   sp_modify_at?: string | null;
   sp_modify_until?: string | null;
   inactive_info?: InactiveInfo | null; // v2.51
+  plate_info?: PlateInfo | null; // v2.97
   order_type?: "printing" | "digital"; // v2.54
   repeat_of?: { id: number; order_code: string } | null; // v2.54
   reviewed_by: UserBrief | null;
@@ -376,10 +387,11 @@ export interface OrderEvent {
 
 /** v2.76: a job in "Ready to send plate". */
 export type PlateReadyJob = { id: number; order_code: string; customer_name: string; customer_company: string | null;
-  products: string[]; approved_at: string | null };
+  products: string[]; approved_at: string | null; pair_id?: number | null; plate_designer_id?: number | null };
 
 export interface OrderFile {
   id: number;
+  order_id?: number; // v2.97: a linked order's shared final copy
   category: string;
   original_filename: string;
   content_type: string;
@@ -521,6 +533,13 @@ export const ordersService = {
   events: (id: number) => api<OrderEvent[]>(`/orders/${id}/events`),
   files: (id: number) => api<OrderFile[]>(`/orders/${id}/files`),
   // v2.76: final copy + "Ready to send plate"
+  // v2.97: plate designers
+  plateMove: (id: number, toId: number, reason: string) =>
+    api<Order>(`/orders/${id}/plate/move`, { method: "POST", body: { to_id: toId, reason } }),
+  plateLink: (id: number, otherId: number) =>
+    api<Order>(`/orders/${id}/plate/link`, { method: "POST", body: { other_order_id: otherId } }),
+  plateUnlink: (id: number) => api<Order>(`/orders/${id}/plate/unlink`, { method: "POST" }),
+  plateEditChecked: (id: number) => api<Order>(`/orders/${id}/plate/edit-checked`, { method: "POST" }),
   removeFinalCopy: (id: number, fileId: number, reason: string) => // v2.92
     api<Order>(`/orders/${id}/final-copy/${fileId}/remove`, { method: "POST", body: { reason } }),
   uploadFinalCopy: (id: number, files: File[], remarks: string) => {

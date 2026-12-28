@@ -204,8 +204,12 @@ def plate_approver(user: User) -> bool:
 
 
 def final_copy_uploader(user: User, o: SalesOrder) -> bool:
-    """v2.76: the order's designer (or the Designer In-charge / the Boss) uploads the final copy."""
-    return o.designer_id == user.id or base.is_design_incharge(user) or base.is_admin(user)
+    """v2.76: the order's designer (or the Designer In-charge / the Boss) uploads the final copy.
+    v2.97: the order's PLATE designer (or any plate designer)."""
+    from app.services import plate_team
+
+    return (plate_team.owner_id(o) == user.id or plate_team.is_plate_designer(user)
+            or base.is_design_incharge(user) or base.is_admin(user))
 
 
 def production_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
@@ -215,7 +219,9 @@ def production_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
         # v2.78: plates go out by e-mail from "Ready to send plate"; the manual form is kept only for the
         # Boss and Lallan Sir (exceptions)
         "plate": (base.is_admin(user) or plate_approver(user)) and o.stage == "plate" and not awaiting,
-        "plate_email": base.is_design_incharge(user) and o.stage == "plate" and o.stage_status in (READY_TO_SEND, "pending", "in_process"),
+        # v2.97: plate designers send the plate e-mail too
+        "plate_email": (base.is_design_incharge(user) or "plate_designer" in (user.work_roles or []))
+        and o.stage == "plate" and o.stage_status in (READY_TO_SEND, "pending", "in_process"),
         # v2.76: approve the final copy (once uploaded); old orders still "awaiting_approval" are approved as before
         "plate_approve": plate_approver(user) and o.stage == "plate" and o.stage_status in (AWAITING_APPROVAL, FINAL_REVIEW),
         "final_copy_upload": final_copy_uploader(user, o) and o.stage == "plate" and o.stage_status in (FINAL_NEEDED, FINAL_REVIEW),
@@ -668,10 +674,14 @@ def queue_condition(user: User):
 def approve_plate(db: Session, user: User, o: SalesOrder, remarks: str | None, *, ip: str | None) -> SalesOrder:
     if not production_permissions(user, o)["plate_approve"]:
         raise ForbiddenError("Only Lallan Sir or the Boss can approve an order for plate, while it is waiting.")
-    before = (o.stage, o.stage_status)
-    o.stage_status = READY_TO_SEND  # v2.76: into the Designer In-charge's "Ready to send plate" tab
-    base._event(db, o, user, "order.plate_approved", remarks=(remarks or "").strip() or None, frm=before, ip=ip)
-    base._notify(db, base.people_with_role(db, "designer_incharge"), type="order.plate",
+    from app.services import plate_team
+
+    for x in [o] + [p for p in [plate_team.partner(db, o)] if p is not None and p.stage_status in (FINAL_REVIEW, FINAL_NEEDED)]:
+        before = (x.stage, x.stage_status)
+        x.stage_status = READY_TO_SEND  # v2.76: into "Ready to send plate"; v2.97: a linked pair together
+        base._event(db, x, user, "order.plate_approved", remarks=(remarks or "").strip() or None, frm=before, ip=ip)
+    to = {u.id for u in base.people_with_role(db, "designer_incharge")} | ({plate_team.owner_id(o)} - {None})
+    base._notify(db, list(to), type="order.plate",
                  title=f"Final copy approved — ready to send plate: {o.order_code}",
                  body=f"{o.customer_name} · {o.product} × {o.quantity}. Send it from 'Ready to send plate'.", order=o, actor=user)
     return o
@@ -702,6 +712,14 @@ async def upload_final_copy(db: Session, user: User, o: SalesOrder, uploads: lis
     o.stage_status = FINAL_REVIEW
     base._event(db, o, user, "order.final_copy_uploaded", remarks=(remarks or "").strip() or None,
                 details={"files": names}, frm=before if before[1] != FINAL_REVIEW else None, ip=ip)
+    from app.services import plate_team
+
+    p = plate_team.partner(db, o)  # v2.97: one plate proof for the linked pair
+    if p is not None and p.stage_status in (FINAL_NEEDED, FINAL_REVIEW):
+        pb = (p.stage, p.stage_status)
+        p.stage_status = FINAL_REVIEW
+        base._event(db, p, user, "order.final_copy_uploaded", remarks=f"Same plate proof as {o.order_code}",
+                    details={"files": names, "shared_with": o.order_code}, frm=pb if pb[1] != FINAL_REVIEW else None, ip=ip)
     base._notify(db, base.people_with_role(db, "plate"), type="order.plate",
                  title=f"Approve the final copy — {o.order_code}: {o.customer_name}",
                  body=f"{o.product} × {o.quantity}. {len(names)} image(s) from {user.full_name}.", order=o, actor=user)
@@ -729,16 +747,28 @@ def final_copies_waiting(db: Session, user: User) -> list[dict]:
     for f in db.scalars(select(OrderFile).where(OrderFile.order_id.in_(ids), OrderFile.category == "final_copy",
                                                 OrderFile.deleted_at.is_(None)).order_by(OrderFile.id)):
         imgs.setdefault(f.order_id, []).append({"id": f.id, "name": f.original_filename, "type": f.content_type})
-    names = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_({o.designer_id for o in orders if o.designer_id})))}
+    owner = lambda o: o.plate_designer_id or o.designer_id  # noqa: E731  v2.97
+    names = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_({owner(o) for o in orders if owner(o)})))}
     area = "admin" if base.is_admin(user) else "employee"
     now = utcnow()
     out = []
+    by_id = {o.id: o for o in orders}
+    done: set[int] = set()
     for o in orders:
+        if o.id in done:
+            continue
+        p = by_id.get(o.plate_pair_id) if o.plate_pair_id else None  # v2.97: a linked pair is one item
+        if p is not None and p.plate_pair_id != o.id:
+            p = None
+        done |= {o.id} | ({p.id} if p else set())
         t = since.get(o.id) or o.stage_entered_at or now
-        out.append({"order_id": o.id, "order_code": o.order_code, "customer": o.customer_name, "product": o.product,
-                    "quantity": o.quantity, "unit": o.unit, "designer": names.get(o.designer_id) or "-",
+        both = [o] + ([p] if p else [])
+        out.append({"order_id": o.id, "order_code": " + ".join(x.order_code for x in both),
+                    "customer": " + ".join(x.customer_name for x in both),
+                    "product": " + ".join(x.product for x in both), "quantity": o.quantity, "unit": o.unit,
+                    "designer": names.get(owner(o)) or "-",
                     "since": t.isoformat(), "waiting_minutes": max(0, int((now - t).total_seconds() // 60)),
-                    "images": imgs.get(o.id, []), "link": f"/{area}/orders/{o.id}"})
+                    "images": imgs.get(o.id, []) + (imgs.get(p.id, []) if p else []), "link": f"/{area}/orders/{o.id}"})
     out.sort(key=lambda x: x["since"])
     return out
 
@@ -766,12 +796,18 @@ def remove_final_copy(db: Session, user: User, o: SalesOrder, file_id: int, reas
         raise ServiceError("Write why the image is removed (e.g. wrong image).", field="reason")
     f.deleted_at, f.deleted_by_id = utcnow(), user.id  # kept on disk for the record
     db.flush()
+    from app.services import plate_team
+
+    p = plate_team.partner(db, o)
     left = db.scalar(select(func.count()).select_from(OrderFile).where(
-        OrderFile.order_id == o.id, OrderFile.category == "final_copy", OrderFile.deleted_at.is_(None))) or 0
+        OrderFile.order_id.in_([o.id] + ([p.id] if p else [])), OrderFile.category == "final_copy",
+        OrderFile.deleted_at.is_(None))) or 0
     before = (o.stage, o.stage_status)
     was_review = o.stage_status == FINAL_REVIEW
     if was_review and left == 0:
         o.stage_status = FINAL_NEEDED  # nothing left to approve
+        if p is not None and p.stage_status == FINAL_REVIEW:
+            p.stage_status = FINAL_NEEDED
     base._event(db, o, user, "order.final_copy_removed", remarks=reason,
                 details={"file": f.original_filename, "images_left": left},
                 frm=before if o.stage_status != before[1] else None, ip=ip)
@@ -793,9 +829,16 @@ def send_back_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: 
         raise ServiceError("Write what needs to be checked or corrected.", field="reason")
     before = (o.stage, o.stage_status)
     if o.stage_status == FINAL_REVIEW:  # v2.76: the final copy goes back to the designer to fix
+        from app.services import plate_team
+
         o.stage_status = FINAL_NEEDED
         base._event(db, o, user, "order.final_copy_sent_back", remarks=reason, frm=before, ip=ip)
-        base._notify(db, [uid for uid in (o.designer_id,) if uid], type="order.plate",
+        p = plate_team.partner(db, o)
+        if p is not None and p.stage_status == FINAL_REVIEW:
+            pb = (p.stage, p.stage_status)
+            p.stage_status = FINAL_NEEDED
+            base._event(db, p, user, "order.final_copy_sent_back", remarks=reason, frm=pb, ip=ip)
+        base._notify(db, [uid for uid in (plate_team.owner_id(o),) if uid], type="order.plate",
                      title=f"Final copy sent back — {o.order_code}: {o.customer_name}",
                      body=f"Fix and upload again: {reason}", order=o, actor=user)
         return o

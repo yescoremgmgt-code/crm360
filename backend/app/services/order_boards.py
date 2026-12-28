@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
@@ -319,14 +319,17 @@ def _plate_step(o: SalesOrder, last_fc: str | None) -> str:
 def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
     """v2.90 (Boss, 25 Dec 2026): plate-stage orders (after sales review / 2nd payment), per designer and per step.
     mine=True: a designer's own orders ("My Plates"). The actions stay on the order (same process)."""
+    from app.services import plate_team
+
     if mine:
-        if not base.has_role(user, "designer"):
-            raise ForbiddenError("My Plates is for designers.")
-    elif not (can_see_boards(user) or base.is_design_incharge(user) or prod.plate_approver(user)):
-        raise ForbiddenError("Only management, the Designer In-charge and the Boss can see the Plates board.")
+        if not (base.has_role(user, "designer") or plate_team.is_plate_designer(user)):
+            raise ForbiddenError("My Plates is for plate designers.")
+    elif not (can_see_boards(user) or base.is_design_incharge(user) or prod.plate_approver(user)
+              or plate_team.is_plate_designer(user)):  # v2.97: plate designers see every board
+        raise ForbiddenError("Only plate designers, management, the Designer In-charge and the Boss can see the Plates board.")
     q = select(SalesOrder).where(SalesOrder.stage == "plate")
     if mine:
-        q = q.where(SalesOrder.designer_id == user.id)
+        q = q.where(func.coalesce(SalesOrder.plate_designer_id, SalesOrder.designer_id) == user.id)
     orders = list(db.scalars(q.order_by(SalesOrder.stage_entered_at.asc().nulls_last(), SalesOrder.id)))
     ids = [o.id for o in orders]
     last_fc: dict[int, tuple] = {}
@@ -347,15 +350,18 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
                 printers[pr.order_id] = pr.vendor_name
     approvers = [u.full_name for u in base.people_with_role(db, "plate") if not base.is_admin(u)]
     lallan = " / ".join(approvers[:2]) or "Lallan Sir"
-    designers = {u.id: u for u in base.people_with_role(db, "designer")}
-    names = {u.id: u.full_name for u in db.scalars(select(User).where(
-        User.id.in_({o.designer_id for o in orders if o.designer_id})))} if orders else {}
+    pds = plate_team.plate_designers(db)
+    designers = {u.id: u for u in (pds or base.people_with_role(db, "designer"))}  # v2.97: plate designers' boards
+    owners = {plate_team.owner_id(o) for o in orders if plate_team.owner_id(o)}
+    names = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_(owners)))} if orders else {}
+    by_code = {o.id: o for o in orders}
     labels = dict(PLATE_STEPS)
     cards = []
     for o in orders:
         fc = last_fc.get(o.id)
         step = _plate_step(o, fc[0] if fc else None)
-        dname = names.get(o.designer_id) if o.designer_id else None
+        oid = plate_team.owner_id(o)
+        dname = names.get(oid) if oid else None
         with_whom = {
             "final_needed": f"Designer: {dname or '—'}",
             "sent_back": f"Designer: {dname or '—'} (to fix)",
@@ -366,10 +372,22 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
         }[step]
         perms = prod.production_permissions(user, o)
         f = finals.get(o.id)
+        pp = by_code.get(o.plate_pair_id) if o.plate_pair_id else None
+        if pp is not None and pp.plate_pair_id != o.id:
+            pp = None
+        if f is None and pp is not None:
+            f = finals.get(pp.id)  # v2.97: the linked order's shared final copy
+        n_items = len(o.items or []) or 1
+        edited = bool(o.plate_edit_changes) and o.plate_edit_ack_at is None
         cards.append({
             "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name, "product": o.product,
             "quantity": o.quantity, "unit": o.unit, "delivery_date": o.delivery_date,
-            "designer_id": o.designer_id, "designer": dname,
+            "designer_id": oid, "designer": dname,
+            # v2.97: linked pair, products per proof, edits after design approval
+            "pair": {"id": pp.id, "order_code": pp.order_code, "customer_name": pp.customer_name} if pp else None,
+            "products": n_items, "proofs": (n_items + 1) // 2, "left_to_pair": n_items % 2,
+            "edited": edited, "edit_changes": o.plate_edit_changes if edited else [],
+            "can_manage": plate_team.can_manage(user),
             "step": step, "step_label": labels[step], "with_whom": with_whom,
             "sent_back_reason": fc[1] if fc and step == "sent_back" else None,
             "plate_vendor": o.plate_vendor_name, "printer": printers.get(o.id),
@@ -384,6 +402,7 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
         by.setdefault(c["designer_id"], []).append(c)
     rows = []
     people = [user] if mine else list(designers.values())
+    designer_list = [{"id": d.id, "name": d.full_name} for d in sorted(designers.values(), key=lambda u: u.full_name.lower())]
     seen = set()
     for d in people:
         seen.add(d.id)
@@ -394,7 +413,7 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
     rows.sort(key=lambda r: (-len(r["cards"]), r["name"].lower()))
     counts = {k: sum(1 for c in cards if c["step"] == k) for k, _ in PLATE_STEPS}
     return {"today": today(), "mine": mine, "steps": [{"key": k, "label": lab, "count": counts[k]} for k, lab in PLATE_STEPS],
-            "designers": rows, "total": len(cards)}
+            "designers": rows, "total": len(cards), "plate_designers": designer_list}
 
 
 # ----------------------------------------------------------------------------- plate progress for designers

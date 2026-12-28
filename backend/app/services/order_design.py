@@ -620,9 +620,14 @@ def sales_approve(db: Session, user: User, o: SalesOrder, remarks: str | None, *
     # v2.76: the designer uploads the FINAL COPY (images); Lallan Sir (or the Boss) approves it; then the
     # Designer In-charge emails the CDR to the printer from "Ready to send plate"
     o.stage, o.stage_status = "plate", "final_copy_needed"
-    base._event(db, o, user, "order.sales_approved", remarks=o.sales_review_remarks, frm=before, ip=ip)
-    if o.designer_id:
-        base._notify(db, [o.designer_id], type="order.plate",
+    from app.services import plate_team
+
+    o.plate_designer_id = plate_team.choose(db, o)  # v2.97: plate designers only
+    o.plate_pair_id = None
+    base._event(db, o, user, "order.sales_approved", remarks=o.sales_review_remarks, frm=before, ip=ip,
+                details={"plate_designer_id": o.plate_designer_id})
+    if o.plate_designer_id:
+        base._notify(db, [o.plate_designer_id], type="order.plate",
                      title=f"Upload the final copy — {o.order_code}: {o.customer_name}",
                      body=f"{o.product} × {o.quantity}. Salesperson review done. Upload the final copy (JPG) for "
                           "Lallan Sir's approval.", order=o, actor=user)

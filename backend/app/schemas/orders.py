@@ -199,6 +199,7 @@ class OrderEventOut(BaseModel):
 
 class OrderFileOut(BaseModel):
     id: int
+    order_id: int | None = None  # v2.97
     category: str
     original_filename: str
     content_type: str
@@ -228,6 +229,7 @@ class OrderPermissions(BaseModel):
     decide_modify: bool = False  # v2.45
     modify_by_request: bool = False  # v2.45
     modify_free: bool = False  # v2.73: the salesperson's one change without approval
+    modify_review: bool = False  # v2.97: free edits during Sales review
     change_salesperson: bool = False  # v2.22
     plate_approve: bool = False  # v2.66
     final_copy_upload: bool = False  # v2.76: the designer uploads the final copy
@@ -286,6 +288,7 @@ class OrderListItem(BaseModel):
 
 
 class OrderOut(OrderListItem):
+    plate_info: dict | None = None  # v2.97: plate designer, paired order, edits after design approval
     customer_alt_phone: str | None
     customer_email: str | None
     billing_address: str | None

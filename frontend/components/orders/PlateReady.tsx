@@ -42,7 +42,10 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
   const withEmail = plateVendors.filter((v) => !!v.email);
   const printers = vendors.filter((v) => v.services.includes("printing"));
   const total = useMemo(() => ticked.reduce((a, id) => a + (picked[id] ?? []).reduce((b, f) => b + f.size, 0), 0), [ticked, picked]);
-  const missing = ticked.filter((id) => !(picked[id] ?? []).length);
+  // v2.97: a linked pair shares one CDR — enough when its partner is ticked with a file
+  const pairOf = (id: number) => jobs?.find((j) => j.id === id)?.pair_id ?? null;
+  const missing = ticked.filter((id) => !(picked[id] ?? []).length
+    && !(pairOf(id) && ticked.includes(pairOf(id)!) && (picked[pairOf(id)!] ?? []).length));
   const toggle = (id: number) => setTicked((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
 
   async function send() {
@@ -100,6 +103,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
                         <span className="ml-2 text-slate-700">{j.customer_company || j.customer_name}</span>
                       </div>
                       <ul className="mt-0.5 text-xs text-slate-600">{j.products.map((p, i) => <li key={i}>{p}</li>)}</ul>
+                      {j.pair_id && <p className="mt-0.5 text-[11px] font-semibold text-indigo-700">One plate with {jobs?.find((x) => x.id === j.pair_id)?.order_code ?? "its linked order"} — one CDR is enough for both</p>}
                     </div>
                     {on && (
                       <label className={cx("flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs",

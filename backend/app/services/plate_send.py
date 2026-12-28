@@ -25,12 +25,13 @@ MAX_FILE = 190 * 1024 * 1024  # one send is limited to 200 MB by the web server
 
 
 def can_send(user: User) -> bool:
-    return base.is_design_incharge(user) or base.is_admin(user)
+    # v2.97: plate designers send too
+    return base.is_design_incharge(user) or base.is_admin(user) or "plate_designer" in (user.work_roles or [])
 
 
 def ready_orders(db: Session, user: User) -> list[SalesOrder]:
     if not can_send(user):
-        raise ForbiddenError("Only the Designer In-charge sends plates.")
+        raise ForbiddenError("Only plate designers or the Designer In-charge send plates.")
     return list(db.scalars(
         select(SalesOrder).options(selectinload(SalesOrder.items))
         .where(SalesOrder.stage == "plate", SalesOrder.stage_status.in_((prod.READY_TO_SEND, "pending", "in_process")),
@@ -60,7 +61,8 @@ def _spec(o: SalesOrder) -> list[str]:
 
 def ready_out(o: SalesOrder) -> dict:
     return {"id": o.id, "order_code": o.order_code, "customer_name": o.customer_name,
-            "customer_company": o.customer_company, "products": _spec(o),
+            "customer_company": o.customer_company, "products": _spec(o), "pair_id": o.plate_pair_id,
+            "plate_designer_id": o.plate_designer_id or o.designer_id,
             "approved_at": o.updated_at.isoformat() if o.updated_at else None}
 
 
@@ -72,7 +74,7 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
     from app.services.tasks import today
 
     if not can_send(user):
-        raise ForbiddenError("Only the Designer In-charge sends plates.")
+        raise ForbiddenError("Only plate designers or the Designer In-charge send plates.")
     ids = list(dict.fromkeys(order_ids))
     if not ids:
         raise ServiceError("Tick at least one job.")
@@ -94,7 +96,7 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
         o = orders.get(oid)
         if o is None or o.stage != "plate" or o.stage_status not in (prod.READY_TO_SEND, "pending", "in_process"):
             raise ServiceError(f"Order {o.order_code if o else oid} isn't ready to send any more. Refresh the list.")
-        if not files.get(oid):
+        if not files.get(oid) and not (o.plate_pair_id in ids and files.get(o.plate_pair_id)):  # v2.97: one CDR per pair
             raise ServiceError(f"Attach the CDR file for {o.order_code}.")
         pay.require_verified_second(db, o)  # same check as marking the plate sent
 
@@ -133,7 +135,9 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
         for i in ids:
             o = orders[i]
             fl = []
-            for n, _ in saved[i]:
+            if i not in saved and o.plate_pair_id in orders:  # v2.97: same plate as its linked order
+                fl.append(f"same plate file as {html.escape(orders[o.plate_pair_id].order_code)}")
+            for n, _ in saved.get(i, []):
                 link = links.get((i, n))
                 fl.append(f'<a href="{html.escape(link)}">{html.escape(n)}</a> (Google Drive)' if link
                           else f"{html.escape(n)} (attached)")
@@ -142,7 +146,8 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
                 f"<td style='padding:6px 10px;border:1px solid #ddd'>{'<br>'.join(html.escape(x) for x in _spec(o))}</td>"
                 f"<td style='padding:6px 10px;border:1px solid #ddd'>{'<br>'.join(fl)}</td></tr>")
             rows_txt.append(f"{o.order_code}: " + "; ".join(_spec(o)) + "\n   Files: " +
-                            ", ".join(f"{n} ({links[(i, n)]})" if (i, n) in links else f"{n} (attached)" for n, _ in saved[i]))
+                            (", ".join(f"{n} ({links[(i, n)]})" if (i, n) in links else f"{n} (attached)"
+                                       for n, _ in saved.get(i, [])) or "same plate file as its linked order"))
         note_t = (note or "").strip()
         html_body = (
             f"<p>Dear {html.escape(vendor.contact_person or vendor.name)},</p>"
@@ -164,7 +169,7 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
     on = today()
     for i in ids:
         o = orders[i]
-        names = [n for n, _ in saved[i]]
+        names = [n for n, _ in saved.get(i, [])]
         prod.set_plate(db, user, o, status="sent", vendor_id=vendor.id, vendor_sent_on=on, ip=ip, via_email=True,
                        remarks=f"Emailed to {vendor.name} ({vendor.email.strip()}): {', '.join(names)}"
                                f" · printer: {printer.name}" + (f" · {note_t}" if note_t else ""))

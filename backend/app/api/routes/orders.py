@@ -113,6 +113,9 @@ def _out(db, user: User, o: SalesOrder) -> OrderOut:
     from app.services import order_inactive as _ina
 
     extra["inactive_info"] = _ina.status(db, o, user)  # v2.51
+    from app.services import plate_team as _pt
+
+    extra["plate_info"] = _pt.info(db, user, o)  # v2.97
     # v2.54.2: order_type comes from _list_item (sending it twice broke every order page)
     if o.repeat_of_id:
         _r = db.get(SalesOrder, o.repeat_of_id)
@@ -490,7 +493,7 @@ def order_events(order_id: int, user: CurrentUser, db: DbDep):
 def order_files(order_id: int, user: CurrentUser, db: DbDep):
     o = svc.get_order(db, user, order_id)
     return [
-        OrderFileOut(id=f.id, category=f.category, original_filename=f.original_filename, content_type=f.content_type,
+        OrderFileOut(id=f.id, order_id=f.order_id, category=f.category, original_filename=f.original_filename, content_type=f.content_type,
                      size_bytes=f.size_bytes, uploaded_by=_brief(f.uploaded_by), created_at=f.created_at,
                      can_delete=svc.can_delete_file(user, f, o, db),
                      view_only=not boards.can_download(db, user, o, f))
@@ -506,7 +509,7 @@ async def upload_order_file(
     o = svc.get_order(db, user, order_id)
     f = await svc.add_file(db, user, o, file, category, ip=client_ip(request))
     db.commit()
-    return OrderFileOut(id=f.id, category=f.category, original_filename=f.original_filename,
+    return OrderFileOut(id=f.id, order_id=f.order_id, category=f.category, original_filename=f.original_filename,
                         content_type=f.content_type, size_bytes=f.size_bytes, uploaded_by=_brief(user),
                         created_at=f.created_at, can_delete=True)
 
@@ -1065,6 +1068,59 @@ def remove_final_copy(order_id: int, file_id: int, payload: RemoveFinalIn, reque
     prod.remove_final_copy(db, user, o, file_id, payload.reason, ip=client_ip(request))
     db.commit()
     db.refresh(o)
+    return _out(db, user, o)
+
+
+class PlateMoveIn(BaseModel):  # v2.97
+    to_id: int
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class PlateLinkIn(BaseModel):
+    other_order_id: int
+
+
+@router.post("/orders/{order_id}/plate/move", response_model=OrderOut)
+def plate_move(order_id: int, payload: PlateMoveIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.97: give a plate order (and its linked order) to another plate designer."""
+    from app.services import plate_team
+
+    o = svc.get_order(db, user, order_id)
+    plate_team.move(db, user, o, payload.to_id, payload.reason, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
+
+
+@router.post("/orders/{order_id}/plate/link", response_model=OrderOut)
+def plate_link(order_id: int, payload: PlateLinkIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.97: two orders on one plate proof (one final copy, one approval, one plate e-mail)."""
+    from app.services import plate_team
+
+    a = svc.get_order(db, user, order_id)
+    b = svc.get_order(db, user, payload.other_order_id)
+    plate_team.link(db, user, a, b, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, a)
+
+
+@router.post("/orders/{order_id}/plate/unlink", response_model=OrderOut)
+def plate_unlink(order_id: int, request: Request, user: CurrentUser, db: DbDep):
+    from app.services import plate_team
+
+    o = svc.get_order(db, user, order_id)
+    plate_team.unlink(db, user, o, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
+
+
+@router.post("/orders/{order_id}/plate/edit-checked", response_model=OrderOut)
+def plate_edit_checked(order_id: int, request: Request, user: CurrentUser, db: DbDep):
+    """v2.97: the plate designer confirms they checked the changes made after design approval."""
+    from app.services import plate_team
+
+    o = svc.get_order(db, user, order_id)
+    plate_team.ack_edit(db, user, o, ip=client_ip(request))
+    db.commit()
     return _out(db, user, o)
 
 

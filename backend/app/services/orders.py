@@ -33,6 +33,7 @@ WORK_ROLES: dict[str, str] = {
     "designer": "Designer",
     # v2.52: reassigns design jobs, marks designers present, inactive orders, attendance record
     "designer_incharge": "Designer In-charge",
+    "plate_designer": "Plate designer (Plates board, plate proofs)",  # v2.97
     "plate": "Plate processing",
     "printing": "Printing",
     "paper": "Paper arrangement",
@@ -397,6 +398,9 @@ def can_view(user: User, o: SalesOrder) -> bool:
         return True
     if o.designer_id == user.id:
         return True
+    # v2.97: plate designers open every plate-stage order (they see every Plates board) and their own after it
+    if o.plate_designer_id == user.id or (has_role(user, "plate_designer") and o.stage == "plate"):
+        return True
     # v2.52.2: the Designer In-charge opens every design job and orders waiting for a designer (same as the list)
     if has_role(user, "designer_incharge") and (
             o.stage in ("design", "designing", "sales_review", "plate")  # v2.66: + plate (sends the plate)
@@ -448,21 +452,27 @@ def permissions(user: User, o: SalesOrder) -> dict[str, bool]:
         "submit": owner and in_sales,
         # v2.27: the Boss, Satish and Lallan can modify an order at any stage before production
         # v2.45: the salesperson too, once one of them has approved their request (one save, that day)
-        "modify": (mgmt and o.stage in MODIFY_STAGES) or sp_modify_allowed(user, o),
+        # v2.97 (Boss, 28 Dec 2026): during Sales review the salesperson edits freely (no approval)
+        "modify": (mgmt and o.stage in MODIFY_STAGES) or sp_modify_allowed(user, o)
+        or (o.salesperson_id == user.id and o.stage == "sales_review"),
         "request_modify": (o.salesperson_id == user.id and not mgmt and o.stage in MODIFY_STAGES
                            and o.sp_modify_state != "pending" and not sp_modify_allowed(user, o)),
         "decide_modify": mgmt and o.sp_modify_state == "pending",
         "modify_by_request": sp_modify_approved(user, o) and not mgmt,
-        "modify_free": sp_modify_free(user, o) and not sp_modify_approved(user, o) and not mgmt,  # v2.73
+        "modify_free": sp_modify_free(user, o) and not sp_modify_approved(user, o) and not mgmt
+        and o.stage != "sales_review",  # v2.73
+        "modify_review": o.salesperson_id == user.id and o.stage == "sales_review" and not mgmt,  # v2.97
         "reject": mgmt and in_review,
         # v2.52: the Designer In-charge can give an order waiting for a designer to one
         "approve": (mgmt and in_review) or (is_design_incharge(user) and in_review
                                             and o.stage_status == "awaiting_designer"),
         "cancel": (mgmt or is_admin(user)) and open_,
-        "upload": open_ and (owner or mgmt or o.designer_id == user.id or production_upload or fulfilment_upload),
+        "upload": open_ and (owner or mgmt or o.designer_id == user.id or o.plate_designer_id == user.id
+                             or production_upload or fulfilment_upload),
         # v2.7: design files are view-only for everyone except the people who work on them.
         "download_design": is_admin(user) or o.designer_id == user.id or prod.is_production_member(user)
-        or has_role(user, "plate") or (is_design_incharge(user) and o.stage == "plate"),
+        or has_role(user, "plate") or (is_design_incharge(user) and o.stage == "plate")
+        or (has_role(user, "plate_designer") and o.stage == "plate"),  # v2.97
         # v2.14: shown from submission on; the bill itself needs full payment (checked when it is made)
         "make_bill": (owner or mgmt or is_admin(user)) and o.stage not in ("sales", "cancelled"),
         # v2.13: customer-copy PDF (has prices): salesperson, Boss, management, accounts
@@ -709,6 +719,7 @@ def _visible(stmt, user: User):
             SalesOrder.salesperson_id == user.id,
             SalesOrder.created_by_id == user.id,
             SalesOrder.designer_id == user.id,
+            SalesOrder.plate_designer_id == user.id,  # v2.97
         ]
         if is_production_member(user):
             visible.append(SalesOrder.stage.in_(PRODUCTION_STAGES))
@@ -718,6 +729,8 @@ def _visible(stmt, user: User):
         if "designer_incharge" in roles:  # v2.52: every design job, and orders waiting for a designer
             visible.append(SalesOrder.stage.in_(("design", "designing", "sales_review", "plate")))  # v2.66: + plate
             visible.append(and_(SalesOrder.stage == "management", SalesOrder.stage_status == "awaiting_designer"))
+        if "plate_designer" in roles:  # v2.97: every plate-stage order
+            visible.append(SalesOrder.stage == "plate")
         if "dispatch" in roles:  # only orders the Packaging In-charge approved
             visible.append(and_(SalesOrder.stage.in_(("dispatch", "completed")), SalesOrder.dispatch_approval == "approved"))
         stmt = stmt.where(or_(*visible))
@@ -1026,12 +1039,15 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
 
     if perms["modify"]:
         by_sp = not has_role(user, "management")  # v2.45: the salesperson, with an approved request
-        free = by_sp and not sp_modify_approved(user, o)  # v2.73: their one change without approval
+        in_review_edit = by_sp and o.stage == "sales_review" and o.salesperson_id == user.id  # v2.97: free, unlimited
+        free = by_sp and (in_review_edit or not sp_modify_approved(user, o))  # v2.73: their one change without approval
         remarks = (data.remarks or "").strip()
         if by_sp and not free:
             remarks = f"{o.sp_modify_reason or ''}" + (f" — {remarks}" if remarks else "")
-        if len(remarks) < MODIFY_REASON_MIN:
+        if len(remarks) < MODIFY_REASON_MIN and not in_review_edit:
             raise ServiceError("Write a proper reason for the modification (at least 10 characters).", field="remarks")
+        if in_review_edit and not remarks:
+            remarks = "Edited during Sales review"
         before = (o.stage, o.stage_status)
         changes = _apply_with_items(db, o, values, items)
         if not changes:
@@ -1049,7 +1065,14 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
                         "dispatch": ("dispatch",)}.get(o.stage, ())
         for r in stage_people:
             to += [u.id for u in people_with_role(db, r) if u.id != user.id and u.id not in to]
-        if by_sp:  # one save per approval; the approvers see what was changed
+        from app.services import plate_team
+
+        plate_team.record_edit(o, changes, user)  # v2.97: warn the plate designer
+        if o.stage == "plate" and plate_team.owner_id(o):
+            to.append(plate_team.owner_id(o))
+        if by_sp and in_review_edit:
+            pass  # v2.97: Sales review edits don't use the one free modification
+        elif by_sp:  # one save per approval; the approvers see what was changed
             o.sp_free_modify_used = True  # v2.73: any later change needs approval
             if not free:
                 o.sp_modify_state, o.sp_modify_until = None, None

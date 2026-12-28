@@ -8,11 +8,17 @@ export interface PlateCard {
   plate_vendor: string | null; printer: string | null; plate_sent_on: string | null; in_plate_since: string | null;
   final_file_id: number | null; final_file_name: string | null; final_file_type: string | null;
   can_upload: boolean; can_approve: boolean; can_email: boolean;
+  // v2.97
+  pair: { id: number; order_code: string; customer_name: string } | null;
+  products: number; proofs: number; left_to_pair: number;
+  edited: boolean; edit_changes: { label: string | null; old: string | null; new: string | null; by: string; at: string }[];
+  can_manage: boolean;
 }
 export interface PlatesBoard {
   today: string; mine: boolean; total: number;
   steps: { key: string; label: string; count: number }[];
   designers: { id: number; name: string; cards: PlateCard[] }[];
+  plate_designers?: { id: number; name: string }[]; // v2.97
 }
 
 export interface DesignReviewCard {

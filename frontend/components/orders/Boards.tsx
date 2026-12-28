@@ -294,12 +294,79 @@ const STEP_TONE: Record<string, string> = {
   plate_sent: "bg-emerald-100 text-emerald-700",
 };
 
-function PlateCardView({ c, showDesigner, onOpen, base }: { c: PlateCard; showDesigner: boolean; onOpen: () => void; base: string }) {
+/** v2.97: move to another plate designer, link two orders into one plate proof, confirm changes were checked. */
+function PlateTools({ c, board, onDone }: { c: PlateCard; board: PlatesBoard; onDone: () => void }) {
+  const [mode, setMode] = useState<"" | "move" | "link">("");
+  const [to, setTo] = useState("");
+  const [reason, setReason] = useState("");
+  const [other, setOther] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setErr(null);
+    try { await fn(); setMode(""); onDone(); } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  };
+  const open = c.step === "final_needed" || c.step === "sent_back";
+  const candidates = board.designers.flatMap((d) => d.cards)
+    .filter((x) => x.order_id !== c.order_id && !x.pair && x.step === "final_needed");
+  const btn = "rounded-md px-2 py-1 text-[11px] font-medium ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-50";
+  return (
+    <>
+      <div className="mt-2 flex flex-wrap gap-1.5">
+        {c.edited && <button type="button" className={cx(btn, "bg-red-600 text-white ring-red-600 hover:bg-red-700")} disabled={busy}
+          onClick={() => void run(() => ordersService.plateEditChecked(c.order_id))}>I&apos;ve checked the changes</button>}
+        {c.can_manage && <button type="button" className={btn} onClick={() => { setMode("move"); setTo(""); setReason(""); setErr(null); }}>Move to…</button>}
+        {c.can_manage && open && !c.pair && c.step === "final_needed" && <button type="button" className={btn} onClick={() => { setMode("link"); setOther(""); setErr(null); }}>Link with an order</button>}
+        {c.can_manage && c.pair && c.step === "final_needed" && <button type="button" className={btn} disabled={busy}
+          onClick={() => void run(() => ordersService.plateUnlink(c.order_id))}>Unlink</button>}
+      </div>
+      {err && !mode && <p className="mt-1 text-[11px] text-red-700">{err}</p>}
+      {mode === "move" && (
+        <Modal open title={`Move ${c.order_code}${c.pair ? ` + ${c.pair.order_code}` : ""}`} onClose={() => setMode("")}
+          footer={<><Button variant="secondary" onClick={() => setMode("")} disabled={busy}>Cancel</Button>
+            <Button loading={busy} disabled={!to} onClick={() => void run(() => ordersService.plateMove(c.order_id, Number(to), reason))}>Move</Button></>}>
+          <SelectField label="To plate designer" name="pm-to" value={to} onChange={setTo}
+            options={[{ value: "", label: "Choose…" }, ...(board.plate_designers ?? []).filter((d) => d.id !== c.designer_id).map((d) => ({ value: String(d.id), label: d.name }))]} />
+          <div className="mt-3"><TextAreaField label="Why?" name="pm-reason" value={reason} rows={2} maxLength={500}
+            placeholder="e.g. Single product — joining SO-0301 on one plate proof" onChange={(e) => setReason(e.target.value)} /></div>
+          {c.pair && <p className="mt-2 text-xs text-slate-500">The linked order {c.pair.order_code} moves too.</p>}
+          {err && <div className="mt-3"><Alert>{err}</Alert></div>}
+        </Modal>
+      )}
+      {mode === "link" && (
+        <Modal open title={`One plate proof: ${c.order_code} + …`} onClose={() => setMode("")}
+          footer={<><Button variant="secondary" onClick={() => setMode("")} disabled={busy}>Cancel</Button>
+            <Button loading={busy} disabled={!other} onClick={() => void run(() => ordersService.plateLink(c.order_id, Number(other)))}>Link</Button></>}>
+          <p className="mb-3 text-sm text-slate-600">One final copy for both orders, one approval by Lallan Sir and one plate e-mail.
+            The other order moves to <b>{c.designer ?? "this designer"}</b>&apos;s board.</p>
+          <SelectField label="Order to put on the same plate" name="pl-other" value={other} onChange={setOther}
+            options={[{ value: "", label: candidates.length ? "Choose…" : "No other order is waiting for a final copy" },
+              ...candidates.map((x) => ({ value: String(x.order_id), label: `${x.order_code} · ${x.customer_name} · ${x.products} product${x.products === 1 ? "" : "s"}${x.designer ? ` · ${x.designer}` : ""}` }))]} />
+          {err && <div className="mt-3"><Alert>{err}</Alert></div>}
+        </Modal>
+      )}
+    </>
+  );
+}
+
+function PlateCardView({ c, showDesigner, onOpen, base, board, onDone }: {
+  c: PlateCard; showDesigner: boolean; onOpen: () => void; base: string; board?: PlatesBoard; onDone?: () => void;
+}) {
   const action = c.can_approve && c.step === "with_lallan" ? "Approve / Send back"
     : c.can_upload && (c.step === "final_needed" || c.step === "sent_back") ? "Upload final copy"
     : c.can_email && c.step === "ready_to_send" ? "Send plate e-mail" : null;
   return (
-    <div className="rounded-lg border border-slate-200 bg-white p-2.5 text-sm">
+    <div className={cx("rounded-lg border bg-white p-2.5 text-sm", c.edited ? "border-red-400 ring-2 ring-red-200" : "border-slate-200")}>
+      {c.edited && (
+        <div className="mb-2 rounded-md bg-red-50 px-2 py-1.5 text-[11px] text-red-800">
+          <b className="flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" aria-hidden /> Order edited after design approval — check carefully before the plate proof.</b>
+          <ul className="mt-0.5 list-disc pl-4">
+            {c.edit_changes.slice(-4).map((x, i) => <li key={i}>{x.label}: <s>{x.old ?? "—"}</s> → <b>{x.new ?? "—"}</b> <span className="text-red-600/70">({x.by})</span></li>)}
+          </ul>
+          {c.edit_changes.length > 4 && <span>+{c.edit_changes.length - 4} more — open the order</span>}
+        </div>
+      )}
       <div className="flex gap-2.5">
         {c.final_file_id && (
           <ProofThumb fileId={c.final_file_id} name={c.final_file_name} type={c.final_file_type} height={64} />
@@ -312,6 +379,12 @@ function PlateCardView({ c, showDesigner, onOpen, base }: { c: PlateCard; showDe
           <div className="truncate font-medium text-slate-900">{c.customer_name}</div>
           <div className="truncate text-xs text-slate-500">{c.product} × {c.quantity.toLocaleString("en-IN")} {c.unit}{c.delivery_date ? ` · deliver ${formatDate(c.delivery_date)}` : ""}</div>
           {showDesigner && c.designer && <div className="text-[11px] text-slate-500">Designer: {c.designer}</div>}
+          {c.pair ? (
+            <div className="mt-0.5 inline-flex rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">One plate with {c.pair.order_code} · {c.pair.customer_name}</div>
+          ) : (
+            <div className="text-[11px] text-slate-500">{c.products} product{c.products === 1 ? "" : "s"} → {c.proofs} plate proof{c.proofs === 1 ? "" : "s"}
+              {c.left_to_pair ? <b className="text-amber-700"> · 1 left to pair</b> : null}</div>
+          )}
           <div className="mt-0.5 text-[11px] font-medium text-slate-700">{c.with_whom}</div>
           {c.sent_back_reason && <div className="mt-0.5 line-clamp-2 text-[11px] text-red-700">Lallan Sir: {c.sent_back_reason}</div>}
           {(c.printer || (c.step === "in_process" || c.step === "plate_sent")) && (
@@ -328,6 +401,7 @@ function PlateCardView({ c, showDesigner, onOpen, base }: { c: PlateCard; showDe
           )}
         </div>
       )}
+      {board && onDone && (c.can_manage || c.edited) && <PlateTools c={c} board={board} onDone={onDone} />}
     </div>
   );
 }
@@ -406,7 +480,7 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
                     </div>
                     {cs.length === 0 ? <p className="px-4 py-4 text-sm text-slate-400">No orders in the plate stage.</p> : (
                       <div className="space-y-1.5 p-3">
-                        {cs.map((c) => <PlateCardView key={c.order_id} c={c} showDesigner={false} base={base} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
+                        {cs.map((c) => <PlateCardView key={c.order_id} c={c} showDesigner={false} base={base} board={data} onDone={refresh} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
                       </div>
                     )}
                   </Card>
@@ -425,7 +499,7 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
                     </div>
                     <div className="space-y-1.5">
                       {cs.length === 0 ? <p className="px-1 py-3 text-xs text-slate-400">Nothing here.</p>
-                        : cs.map((c) => <PlateCardView key={c.order_id} c={c} showDesigner={!mine} base={base} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
+                        : cs.map((c) => <PlateCardView key={c.order_id} c={c} showDesigner={!mine} base={base} board={data} onDone={refresh} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
                     </div>
                   </div>
                 );

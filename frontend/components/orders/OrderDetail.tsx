@@ -136,7 +136,7 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
             )}
             {o.can.modify && (
               <Link href={`${base}/${o.id}/modify`} className={btnSecondary}>
-                <Pencil className="h-4 w-4" aria-hidden /> {o.can.modify_by_request ? "Edit order (allowed)" : o.can.modify_free ? "Modify (1 free change)" : "Modify"}
+                <Pencil className="h-4 w-4" aria-hidden /> {o.can.modify_review ? "Edit order (Sales review)" : o.can.modify_by_request ? "Edit order (allowed)" : o.can.modify_free ? "Modify (1 free change)" : "Modify"}
               </Link>
             )}
             {o.can.request_modify && (
