@@ -74,7 +74,7 @@ export interface NavItem {
 
 /** Work roles that can see the Sales Orders section (sales, management, design, production). */
 export const ORDER_ROLES = [
-  "salesperson", "management", "designer", "designer_incharge", "design_escalation",
+  "salesperson", "management", "designer", "designer_incharge", "design_escalation", "plate_designer",
   "plate", "printing", "paper", "lamination", "creasing_diecut", "pocklet_clipping",
   "packaging_incharge", "dispatch", "accounts",
 ];
@@ -166,7 +166,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Ready to send plate", href: "/employee/plate-ready", icon: Send, roles: ["designer_incharge", "plate_designer"] }, // v2.76, v2.97
   { label: "Transport charges", href: "/employee/freight", icon: Truck, roles: ["dispatch", "management", "accounts"] }, // v2.96
   { label: "My Board", href: "/employee/boards/my-design", icon: Palette, roles: ["designer"] }, // v2.55: own jobs
-  { label: "My Plates", href: "/employee/boards/my-plates", icon: Layers, roles: ["plate_designer"] }, // v2.90; v2.97 plate designers
+  { label: "My Plates", href: "/employee/boards/my-plates", icon: Layers, roles: ["designer", "plate_designer"] }, // v2.90; v2.97 plate designers
   { label: "Attendance record", href: "/employee/attendance", icon: CalendarCheck, roles: ["management", "designer_incharge"] }, // v2.50 / v2.52
   { label: "Bills", href: "/employee/bills", icon: FileText, roles: ["salesperson", "management"] },
   { label: "Client ledger", href: "/employee/ledger", icon: BookOpen, roles: ["management", "accounts"] }, // v2.54

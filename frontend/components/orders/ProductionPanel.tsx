@@ -410,8 +410,8 @@ function PlateInfoBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
   return (
     <div className="mb-3 space-y-2">
       <p className="text-xs text-slate-600">Plate designer: <b>{p.plate_designer ?? "—"}</b>
-        {p.pair ? <> · <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700">One plate proof with {p.pair.order_code} ({p.pair.customer_name})</span></>
-          : <> · {p.products} product{p.products === 1 ? "" : "s"} → {p.proofs} plate proof{p.proofs === 1 ? "" : "s"}{p.left_to_pair ? <b className="text-amber-700"> · 1 left to pair (link it on the Plates board)</b> : null}</>}
+        {p.pair ? <> · <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-semibold text-indigo-700">One plate with {p.pair.order_code} ({p.pair.customer_name})</span></>
+          : null}
       </p>
       {p.edited && (
         <div className="rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">

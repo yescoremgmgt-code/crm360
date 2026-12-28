@@ -294,55 +294,62 @@ const STEP_TONE: Record<string, string> = {
   plate_sent: "bg-emerald-100 text-emerald-700",
 };
 
-/** v2.97: move to another plate designer, link two orders into one plate proof, confirm changes were checked. */
-function PlateTools({ c, board, onDone }: { c: PlateCard; board: PlatesBoard; onDone: () => void }) {
-  const [mode, setMode] = useState<"" | "move" | "link">("");
+/** v2.100: tap-tap pairing — the props a card needs for it. */
+type PairProps = {
+  pairing: PlateCard | null;
+  onPairStart: (c: PlateCard) => void;
+  onPairWith: (c: PlateCard) => void;
+};
+
+/** A single-product order still waiting for its final copy, not paired yet, can share a plate. */
+const canPair = (c: PlateCard) => c.step === "final_needed" && !c.pair && c.products === 1;
+
+/** v2.97: move to another plate designer, unpair, confirm changes were checked. */
+function PlateTools({ c, board, onDone, pair }: { c: PlateCard; board: PlatesBoard; onDone: () => void; pair: PairProps }) {
+  const [moving, setMoving] = useState(false);
   const [to, setTo] = useState("");
   const [reason, setReason] = useState("");
-  const [other, setOther] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setErr(null);
-    try { await fn(); setMode(""); onDone(); } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+    try { await fn(); setMoving(false); onDone(); } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
   };
-  const open = c.step === "final_needed" || c.step === "sent_back";
-  const candidates = board.designers.flatMap((d) => d.cards)
-    .filter((x) => x.order_id !== c.order_id && !x.pair && x.step === "final_needed");
   const btn = "rounded-md px-2 py-1 text-[11px] font-medium ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-50";
+  const { pairing } = pair;
+  const isTarget = !!pairing && pairing.order_id !== c.order_id && canPair(c);
+  const isSource = pairing?.order_id === c.order_id;
   return (
     <>
       <div className="mt-2 flex flex-wrap gap-1.5">
         {c.edited && <button type="button" className={cx(btn, "bg-red-600 text-white ring-red-600 hover:bg-red-700")} disabled={busy}
           onClick={() => void run(() => ordersService.plateEditChecked(c.order_id))}>I&apos;ve checked the changes</button>}
-        {c.can_manage && <button type="button" className={btn} onClick={() => { setMode("move"); setTo(""); setReason(""); setErr(null); }}>Move to…</button>}
-        {c.can_manage && open && !c.pair && c.step === "final_needed" && <button type="button" className={btn} onClick={() => { setMode("link"); setOther(""); setErr(null); }}>Link with an order</button>}
-        {c.can_manage && c.pair && c.step === "final_needed" && <button type="button" className={btn} disabled={busy}
-          onClick={() => void run(() => ordersService.plateUnlink(c.order_id))}>Unlink</button>}
+        {c.can_manage && isTarget && (
+          <button type="button" onClick={() => pair.onPairWith(c)}
+            className="rounded-md bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700">Pair with this</button>
+        )}
+        {c.can_manage && !pairing && canPair(c) && (
+          <button type="button" className={cx(btn, "text-indigo-700 ring-indigo-200")} onClick={() => pair.onPairStart(c)}>Pair (one plate)</button>
+        )}
+        {c.can_manage && !pairing && c.pair && c.step === "final_needed" && (
+          <button type="button" className={cx(btn, "text-red-700 ring-red-200")} disabled={busy}
+            onClick={() => void run(() => ordersService.plateUnlink(c.order_id))}>✕ Unpair</button>
+        )}
+        {c.can_manage && !pairing && !isSource && (
+          <button type="button" className={btn} onClick={() => { setMoving(true); setTo(""); setReason(""); setErr(null); }}>Move to…</button>
+        )}
       </div>
-      {err && !mode && <p className="mt-1 text-[11px] text-red-700">{err}</p>}
-      {mode === "move" && (
-        <Modal open title={`Move ${c.order_code}${c.pair ? ` + ${c.pair.order_code}` : ""}`} onClose={() => setMode("")}
-          footer={<><Button variant="secondary" onClick={() => setMode("")} disabled={busy}>Cancel</Button>
+      {err && !moving && <p className="mt-1 text-[11px] text-red-700">{err}</p>}
+      {moving && (
+        <Modal open title={`Move ${c.order_code}${c.pair ? ` + ${c.pair.order_code}` : ""}`} onClose={() => setMoving(false)}
+          footer={<><Button variant="secondary" onClick={() => setMoving(false)} disabled={busy}>Cancel</Button>
             <Button loading={busy} disabled={!to} onClick={() => void run(() => ordersService.plateMove(c.order_id, Number(to), reason))}>Move</Button></>}>
           <SelectField label="To plate designer" name="pm-to" value={to} onChange={setTo}
             options={[{ value: "", label: "Choose…" }, ...(board.plate_designers ?? []).filter((d) => d.id !== c.designer_id).map((d) => ({ value: String(d.id), label: d.name }))]} />
           <div className="mt-3"><TextAreaField label="Why?" name="pm-reason" value={reason} rows={2} maxLength={500}
-            placeholder="e.g. Single product — joining SO-0301 on one plate proof" onChange={(e) => setReason(e.target.value)} /></div>
-          {c.pair && <p className="mt-2 text-xs text-slate-500">The linked order {c.pair.order_code} moves too.</p>}
-          {err && <div className="mt-3"><Alert>{err}</Alert></div>}
-        </Modal>
-      )}
-      {mode === "link" && (
-        <Modal open title={`One plate proof: ${c.order_code} + …`} onClose={() => setMode("")}
-          footer={<><Button variant="secondary" onClick={() => setMode("")} disabled={busy}>Cancel</Button>
-            <Button loading={busy} disabled={!other} onClick={() => void run(() => ordersService.plateLink(c.order_id, Number(other)))}>Link</Button></>}>
-          <p className="mb-3 text-sm text-slate-600">One final copy for both orders, one approval by Lallan Sir and one plate e-mail.
-            The other order moves to <b>{c.designer ?? "this designer"}</b>&apos;s board.</p>
-          <SelectField label="Order to put on the same plate" name="pl-other" value={other} onChange={setOther}
-            options={[{ value: "", label: candidates.length ? "Choose…" : "No other order is waiting for a final copy" },
-              ...candidates.map((x) => ({ value: String(x.order_id), label: `${x.order_code} · ${x.customer_name} · ${x.products} product${x.products === 1 ? "" : "s"}${x.designer ? ` · ${x.designer}` : ""}` }))]} />
+            placeholder="e.g. Nitin is on leave today" onChange={(e) => setReason(e.target.value)} /></div>
+          {c.pair && <p className="mt-2 text-xs text-slate-500">The paired order {c.pair.order_code} moves too.</p>}
           {err && <div className="mt-3"><Alert>{err}</Alert></div>}
         </Modal>
       )}
@@ -350,41 +357,51 @@ function PlateTools({ c, board, onDone }: { c: PlateCard; board: PlatesBoard; on
   );
 }
 
-function PlateCardView({ c, showDesigner, onOpen, base, board, onDone }: {
-  c: PlateCard; showDesigner: boolean; onOpen: () => void; base: string; board?: PlatesBoard; onDone?: () => void;
+function PlateCardView({ c, partner, showDesigner, onOpen, base, board, onDone, pair }: {
+  c: PlateCard; partner?: PlateCard | null; showDesigner: boolean; onOpen: () => void; base: string; board?: PlatesBoard;
+  onDone?: () => void; pair?: PairProps;
 }) {
   const action = c.can_approve && c.step === "with_lallan" ? "Approve / Send back"
-    : c.can_upload && (c.step === "final_needed" || c.step === "sent_back") ? "Upload final copy"
+    : c.can_upload && (c.step === "final_needed" || c.step === "sent_back") ? (c.pair ? "Upload final copy (both)" : "Upload final copy")
     : c.can_email && c.step === "ready_to_send" ? "Send plate e-mail" : null;
+  const edits = [...c.edit_changes, ...(partner?.edit_changes ?? []).map((x) => ({ ...x, label: `${partner!.order_code}: ${x.label}` }))];
+  const edited = c.edited || !!partner?.edited;
+  const pairing = pair?.pairing ?? null;
+  const dim = !!pairing && pairing.order_id !== c.order_id && !canPair(c);
   return (
-    <div className={cx("rounded-lg border bg-white p-2.5 text-sm", c.edited ? "border-red-400 ring-2 ring-red-200" : "border-slate-200")}>
-      {c.edited && (
+    <div className={cx("rounded-lg border bg-white p-2.5 text-sm transition-opacity",
+      edited ? "border-red-400 ring-2 ring-red-200" : c.pair ? "border-indigo-300 ring-1 ring-indigo-100" : "border-slate-200",
+      pairing?.order_id === c.order_id && "ring-2 ring-indigo-500", dim && "opacity-40")}>
+      {edited && (
         <div className="mb-2 rounded-md bg-red-50 px-2 py-1.5 text-[11px] text-red-800">
           <b className="flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5" aria-hidden /> Order edited after design approval — check carefully before the plate proof.</b>
           <ul className="mt-0.5 list-disc pl-4">
-            {c.edit_changes.slice(-4).map((x, i) => <li key={i}>{x.label}: <s>{x.old ?? "—"}</s> → <b>{x.new ?? "—"}</b> <span className="text-red-600/70">({x.by})</span></li>)}
+            {edits.slice(-4).map((x, i) => <li key={i}>{x.label}: <s>{x.old ?? "—"}</s> → <b>{x.new ?? "—"}</b> <span className="text-red-600/70">({x.by})</span></li>)}
           </ul>
-          {c.edit_changes.length > 4 && <span>+{c.edit_changes.length - 4} more — open the order</span>}
+          {edits.length > 4 && <span>+{edits.length - 4} more — open the order</span>}
         </div>
       )}
+      {c.pair && <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-indigo-700">One plate · 2 orders</div>}
       <div className="flex gap-2.5">
         {c.final_file_id && (
           <ProofThumb fileId={c.final_file_id} name={c.final_file_name} type={c.final_file_type} height={64} />
         )}
         <button type="button" onClick={onOpen} className="min-w-0 flex-1 text-left">
           <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[11px] font-semibold text-navy-700">{c.order_code}</span>
+            <span className="font-mono text-[11px] font-semibold text-navy-700">{c.order_code}{c.pair ? ` + ${c.pair.order_code}` : ""}</span>
             <span className={cx("rounded px-1.5 py-0.5 text-[10px] font-semibold", STEP_TONE[c.step] ?? "bg-slate-100 text-slate-600")}>{c.step_label}</span>
           </div>
           <div className="truncate font-medium text-slate-900">{c.customer_name}</div>
           <div className="truncate text-xs text-slate-500">{c.product} × {c.quantity.toLocaleString("en-IN")} {c.unit}{c.delivery_date ? ` · deliver ${formatDate(c.delivery_date)}` : ""}</div>
-          {showDesigner && c.designer && <div className="text-[11px] text-slate-500">Designer: {c.designer}</div>}
-          {c.pair ? (
-            <div className="mt-0.5 inline-flex rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">One plate with {c.pair.order_code} · {c.pair.customer_name}</div>
-          ) : (
-            <div className="text-[11px] text-slate-500">{c.products} product{c.products === 1 ? "" : "s"} → {c.proofs} plate proof{c.proofs === 1 ? "" : "s"}
-              {c.left_to_pair ? <b className="text-amber-700"> · 1 left to pair</b> : null}</div>
+          {partner ? (
+            <>
+              <div className="mt-1 truncate border-t border-dashed border-slate-200 pt-1 font-medium text-slate-900">{partner.customer_name}</div>
+              <div className="truncate text-xs text-slate-500">{partner.product} × {partner.quantity.toLocaleString("en-IN")} {partner.unit}{partner.delivery_date ? ` · deliver ${formatDate(partner.delivery_date)}` : ""}</div>
+            </>
+          ) : c.pair && (
+            <div className="mt-1 truncate border-t border-dashed border-slate-200 pt-1 text-xs text-slate-700">+ {c.pair.order_code} · {c.pair.customer_name}</div>
           )}
+          {showDesigner && c.designer && <div className="text-[11px] text-slate-500">Designer: {c.designer}</div>}
           <div className="mt-0.5 text-[11px] font-medium text-slate-700">{c.with_whom}</div>
           {c.sent_back_reason && <div className="mt-0.5 line-clamp-2 text-[11px] text-red-700">Lallan Sir: {c.sent_back_reason}</div>}
           {(c.printer || (c.step === "in_process" || c.step === "plate_sent")) && (
@@ -392,7 +409,7 @@ function PlateCardView({ c, showDesigner, onOpen, base, board, onDone }: {
           )}
         </button>
       </div>
-      {action && (
+      {action && !pairing && (
         <div className="mt-2 flex justify-end">
           {c.step === "ready_to_send" && c.can_email ? (
             <Link href={`${base}/plate-ready?order=${c.order_id}`} className="rounded-md bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800">{action}</Link>
@@ -401,9 +418,22 @@ function PlateCardView({ c, showDesigner, onOpen, base, board, onDone }: {
           )}
         </div>
       )}
-      {board && onDone && (c.can_manage || c.edited) && <PlateTools c={c} board={board} onDone={onDone} />}
+      {board && onDone && pair && (c.can_manage || edited) && <PlateTools c={c} board={board} onDone={onDone} pair={pair} />}
     </div>
   );
+}
+
+/** v2.100: a paired couple shows as ONE card (the first order, with its partner inside). */
+function withPartners(cs: PlateCard[], everyone: PlateCard[]): { c: PlateCard; partner: PlateCard | null }[] {
+  const byId = new Map(everyone.map((x) => [x.order_id, x]));
+  const shown = new Set(cs.map((x) => x.order_id));
+  const out: { c: PlateCard; partner: PlateCard | null }[] = [];
+  for (const c of cs) {
+    const p = c.pair ? byId.get(c.pair.id) ?? null : null;
+    if (p && shown.has(p.order_id) && p.order_id < c.order_id) continue; // shown inside its partner's card
+    out.push({ c, partner: p });
+  }
+  return out;
 }
 
 /** v2.90 (Boss, 25 Dec 2026): plate-stage orders after sales review (2nd payment). Designer rows, or step columns.
@@ -425,7 +455,25 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
   };
   const match = (c: PlateCard) => (!step || c.step === step) && (!who || String(c.designer_id) === who)
     && (!q.trim() || `${c.order_code} ${c.customer_name} ${c.product}`.toLowerCase().includes(q.trim().toLowerCase()));
-  const all = (data?.designers ?? []).flatMap((d) => d.cards).filter(match);
+  const everyone = (data?.designers ?? []).flatMap((d) => d.cards);
+  const all = everyone.filter(match);
+  // v2.100: tap-tap pairing
+  const [pairing, setPairing] = useState<PlateCard | null>(null);
+  const [pairErr, setPairErr] = useState<string | null>(null);
+  const pair: PairProps = {
+    pairing,
+    onPairStart: (c) => { setPairErr(null); setPairing(c); },
+    onPairWith: async (b) => {
+      if (!pairing) return;
+      try {
+        await ordersService.plateLink(pairing.order_id, b.order_id);
+        setPairing(null);
+        refresh();
+      } catch (e) {
+        setPairErr(errorMessage(e));
+      }
+    },
+  };
 
   return (
     <>
@@ -436,6 +484,13 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
         actions={<Button variant="secondary" onClick={refresh}><RefreshCw className="mr-1 h-4 w-4" aria-hidden /> Refresh</Button>}
       />
       {error && <Alert>{error}</Alert>}
+      {pairing && (
+        <div className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-indigo-300 bg-indigo-50 px-4 py-3 text-sm text-indigo-900 shadow">
+          <span>Pairing <b>{pairing.order_code}</b> ({pairing.customer_name}) — tap <b>Pair with this</b> on the other order for the same plate.</span>
+          {pairErr && <span className="font-medium text-red-700">{pairErr}</span>}
+          <Button variant="secondary" onClick={() => { setPairing(null); setPairErr(null); }}>Cancel</Button>
+        </div>
+      )}
       {!data ? (!error && <Spinner />) : (
         <>
           <div className="mb-3 flex flex-wrap gap-2">
@@ -480,7 +535,7 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
                     </div>
                     {cs.length === 0 ? <p className="px-4 py-4 text-sm text-slate-400">No orders in the plate stage.</p> : (
                       <div className="space-y-1.5 p-3">
-                        {cs.map((c) => <PlateCardView key={c.order_id} c={c} showDesigner={false} base={base} board={data} onDone={refresh} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
+                        {withPartners(cs, everyone).map(({ c, partner }) => <PlateCardView key={c.order_id} c={c} partner={partner} showDesigner={false} base={base} board={data} onDone={refresh} pair={pair} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
                       </div>
                     )}
                   </Card>
@@ -499,7 +554,7 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
                     </div>
                     <div className="space-y-1.5">
                       {cs.length === 0 ? <p className="px-1 py-3 text-xs text-slate-400">Nothing here.</p>
-                        : cs.map((c) => <PlateCardView key={c.order_id} c={c} showDesigner={!mine} base={base} board={data} onDone={refresh} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
+                        : withPartners(cs, everyone).map(({ c, partner }) => <PlateCardView key={c.order_id} c={c} partner={partner} showDesigner={!mine} base={base} board={data} onDone={refresh} pair={pair} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
                     </div>
                   </div>
                 );
