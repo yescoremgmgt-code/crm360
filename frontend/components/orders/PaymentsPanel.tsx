@@ -416,7 +416,9 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
 
   async function add(files: File[]) {
     setNote(null);
-    const ok = files.filter((f) => f.type.startsWith("image/") || f.type === "application/pdf");
+    // v2.99.1: some phone galleries give no file type — accept by name too (the server checks every file)
+    const ok = files.filter((f) => f.type.startsWith("image/") || f.type === "application/pdf"
+      || (!f.type && /\.(jpe?g|png|webp|heic|heif|gif|pdf)$/i.test(f.name)) || !f.type);
     const room = MAX_AT_ONCE - rows.length;
     const fresh = ok.filter((f) => !rows.some((r) => r.file && r.file.name === f.name && r.file.size === f.size)).slice(0, Math.max(room, 0));
     if (ok.length > fresh.length) setNote(room <= 0 || ok.length - fresh.length > 0 ? `Up to ${MAX_AT_ONCE} screenshots at once; duplicates are skipped.` : null);
@@ -457,16 +459,31 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
 
   return (
     <div onPaste={(e) => { const fs = Array.from(e.clipboardData.files) as File[]; if (fs.length) { e.preventDefault(); void add(fs); } }}>
-      <label
+      {/* v2.99.1: a photos-only picker — on Android this opens the phone's Photo picker, which lets you tick many
+          screenshots at once (a picker that also allows PDFs opens the Gallery / Files chooser, where some phones'
+          Gallery apps return only one photo). PDFs have their own small button. */}
+      <div
         onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
         onDrop={(e) => { e.preventDefault(); setDrag(false); void add(Array.from(e.dataTransfer.files) as File[]); }}
-        className={cx("flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed p-4 text-center text-sm",
-          drag ? "border-navy-500 bg-navy-50" : "border-slate-300 hover:bg-slate-50")}>
-        <span className="font-medium text-slate-800">{rows.length ? "Add more screenshots" : "Payment proof(s) *"} <span className="font-normal text-slate-500">— photo / screenshot / PDF</span></span>
-        <span className="text-xs text-slate-500">Choose several at once, drag them here, or paste (Ctrl+V). Each screenshot is saved as its own payment (up to {MAX_AT_ONCE}).</span>
-        <input type="file" multiple accept="image/*,application/pdf" className="hidden"
-          onChange={(e) => { void add(e.target.files ? Array.from(e.target.files) : []); e.target.value = ""; }} />
-      </label>
+        className={cx("rounded-lg border-2 border-dashed p-4 text-center text-sm", drag ? "border-navy-500 bg-navy-50" : "border-slate-300")}>
+        <div className="font-medium text-slate-800">{rows.length ? "Add more screenshots" : "Payment proof(s) *"}</div>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-2">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-navy-900 px-3 py-2 font-medium text-white hover:bg-navy-800">
+            <Plus className="h-4 w-4" aria-hidden /> Select screenshots
+            <input type="file" multiple accept="image/*" className="hidden"
+              onChange={(e) => { void add(e.target.files ? Array.from(e.target.files) : []); e.target.value = ""; }} />
+          </label>
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium text-navy-700 ring-1 ring-slate-200 hover:bg-slate-50">
+            Add PDF
+            <input type="file" multiple accept="application/pdf,.pdf" className="hidden"
+              onChange={(e) => { void add(e.target.files ? Array.from(e.target.files) : []); e.target.value = ""; }} />
+          </label>
+        </div>
+        <div className="mt-2 text-xs text-slate-500">
+          Tick all the screenshots together (phone: long-press the first one, then tap the others · computer: Ctrl + click),
+          drag them here, or paste (Ctrl+V). Each screenshot is saved as its own payment (up to {MAX_AT_ONCE}).
+        </div>
+      </div>
       {note && <p className="mt-1.5 text-xs text-amber-700">{note}</p>}
       <div className="mt-3 space-y-3">
         {rows.map((r, i) => {
