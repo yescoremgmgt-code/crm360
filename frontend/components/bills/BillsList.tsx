@@ -43,7 +43,12 @@ export function BillsList({ base }: { base: string }) {
         title="Bills"
         subtitle="GST tax invoices made in Yes Print CRM 360"
         actions={meta?.can_make ? (
-          <Link href={`${base}/bills/new`}><Button><Plus className="mr-1 h-4 w-4" aria-hidden /> New bill</Button></Link>
+          <div className="flex flex-wrap gap-2">
+            {meta.is_manager && (
+              <Link href={`${base}/bills/other`}><Button variant="secondary">Record bill from other software</Button></Link>
+            )}
+            <Link href={`${base}/bills/new`}><Button><Plus className="mr-1 h-4 w-4" aria-hidden /> New bill</Button></Link>
+          </div>
         ) : undefined}
       />
       <UnbilledBox />
@@ -83,7 +88,8 @@ export function BillsList({ base }: { base: string }) {
               {rows.map((r) => (
                 <tr key={r.id} className="hover:bg-slate-50">
                   <td className="px-4 py-2"><Link href={`${base}/bills/${r.id}`} className="font-mono text-navy-700 hover:underline">{r.invoice_no}</Link>
-                    {r.old_invoice_no && <span className="block text-[11px] text-slate-400">was {r.old_invoice_no}</span>}</td>
+                    {r.old_invoice_no && <span className="block text-[11px] text-slate-400">was {r.old_invoice_no}</span>}
+                    {r.source === "other" && <span className="block text-[11px] text-amber-700">other software</span>}</td>
                   <td className="px-4 py-2 whitespace-nowrap">{formatDate(r.invoice_date)}</td>
                   <td className="px-4 py-2">{r.customer_company || r.customer_name}</td>
                   <td className="px-4 py-2">{r.business_label}

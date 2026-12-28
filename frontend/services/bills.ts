@@ -135,6 +135,8 @@ export interface BillItem {
 export interface Bill {
   id: number;
   invoice_no: string;
+  source?: string; // v2.98: "crm" | "other" (made in other software)
+  original_file_id?: number | null;
   business: string;
   business_label: string;
   invoice_date: string;
@@ -197,6 +199,7 @@ export interface BillRow {
   invoice_no: string;
   old_invoice_no?: string | null; // v2.87
   bill_type?: string; // v2.88
+  source?: string; // v2.98
   business_label: string;
   invoice_date: string;
   customer_name: string;
@@ -228,7 +231,35 @@ function qs(q: Record<string, unknown>): string {
   return s ? `?${s}` : "";
 }
 
+/** v2.98: a bill made in other software, as read from its PDF. */
+export interface OtherLine { service?: string | null; description: string; hsn: string | null; quantity: Num | null; unit: string; rate: Num | null; gst_rate: number | null; line_total?: Num | null }
+export interface OtherParty { phone: string; name: string; gstin: string | null; address: string | null; city: string | null; orders: number; same_gstin: boolean; last_order: string | null }
+export interface OtherRead {
+  seller?: string; invoice_no?: string | null; invoice_date?: string | null; customer_name?: string; customer_gstin?: string;
+  customer_state?: string; customer_address?: string; customer_phone?: string; items: OtherLine[];
+  grand_total?: Num | null; received?: Num | null; balance?: Num | null; errors: string[]; warnings: string[];
+  parties: OtherParty[]; salespeople: { id: number; name: string }[];
+}
+export interface OtherBillIn {
+  business: string; invoice_no: string; invoice_date: string; seller?: string | null; salesperson_id?: number | null;
+  customer_name: string; customer_phone: string; customer_address?: string | null; customer_gstin?: string | null;
+  customer_state?: string | null; notes?: string | null; expected_total?: Num | null;
+  items: { service?: string | null; description: string; hsn?: string | null; quantity: Num; unit?: string | null; rate: Num; gst_rate: number }[];
+}
+
 export const billsService = {
+  // v2.98: bills made in other software
+  readOther: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return apiUpload<OtherRead>("/bills/other/read", form);
+  },
+  recordOther: (file: File, body: OtherBillIn) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("payload", JSON.stringify(body));
+    return apiUpload<{ bill_id: number; invoice_no: string; order_id: number; order_code: string; grand_total: Num }>("/bills/other", form);
+  },
   meta: () => api<BillMeta>("/bills/meta"),
   settings: () => api<{ businesses: BusinessRow[]; states: StateOpt[]; gst_rates: number[]; signature?: number | null; theme_presets?: Record<string, string> }>("/bills/settings"),
   // v2.71: each business's logo

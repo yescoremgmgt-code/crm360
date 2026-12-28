@@ -246,10 +246,14 @@ def doc_series(rows: list[Invoice]) -> list[dict]:
     """Bill numbers issued, per financial year series (prefix/FY), with cancelled counts."""
     series: dict[str, list[Invoice]] = defaultdict(list)
     for i in rows:
-        series[i.invoice_no.rsplit("/", 1)[0]].append(i)
+        # v2.98: plain numbers are one series; bills recorded from other software are their own series
+        key = i.invoice_no.rsplit("/", 1)[0] if "/" in i.invoice_no else ""
+        if getattr(i, "source", "crm") == "other":
+            key = "other software " + key
+        series[key].append(i)
     out = []
     for _, lst in sorted(series.items()):
-        lst.sort(key=lambda i: i.seq)
+        lst.sort(key=lambda i: abs(i.seq))
         out.append({"from": lst[0].invoice_no, "to": lst[-1].invoice_no, "total": len(lst),
                     "cancelled": sum(1 for i in lst if i.status != "issued")})
     return out

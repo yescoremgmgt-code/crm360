@@ -58,6 +58,9 @@ class Invoice(Base):
     bill_type: Mapped[str] = mapped_column(String(10), nullable=False, default="printing")  # v2.88: printing | digital
     delivery_charges: Mapped[str | None] = mapped_column(String(20))  # v2.91: printed on the bill (printing bills)
     replaces_id: Mapped[int | None] = mapped_column(BigInteger)  # v2.86: made by moving that bill to this business
+    # v2.98: "crm" = made here; "other" = a bill made in other software, recorded with its own number
+    source: Mapped[str] = mapped_column(String(10), nullable=False, default="crm", server_default="crm")
+    original_file_id: Mapped[int | None] = mapped_column(BigInteger)  # v2.98: the original PDF (an order file)
     seller: Mapped[dict] = mapped_column(JSONB, nullable=False)
     customer_name: Mapped[str] = mapped_column(String(200), nullable=False)
     customer_company: Mapped[str | None] = mapped_column(String(200))

@@ -6,7 +6,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 
 import { useAuth } from "@/components/AuthProvider";
 import { DigitalItems, emptyDigitalItem } from "@/components/orders/DigitalItems";
-import { emptyPayment, PaymentFields } from "@/components/orders/PaymentsPanel";
+import { MultiPaymentFields, rowsReady, saveRows, type PayRow } from "@/components/orders/PaymentsPanel";
 import { Alert, Button, Card, cx, Field, SelectField, TextAreaField } from "@/components/ui";
 import { ApiError, errorMessage } from "@/lib/api";
 import { formatDate } from "@/lib/taskMeta";
@@ -159,7 +159,7 @@ export function OrderForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saving, setSaving] = useState<"" | "draft" | "submit">("");
   const [isOld, setIsOld] = useState(false);
-  const [advance, setAdvance] = useState(emptyPayment());
+  const [advance, setAdvance] = useState<PayRow[]>([]); // v2.99: several screenshots, each its own payment
   // v2.68: credit order straight from the form — Boss, Satish Sir, Lallan Sir only
   const canCredit = meta.is_management || meta.my_roles.includes("*");
   const [credit, setCredit] = useState(false);
@@ -218,7 +218,8 @@ export function OrderForm({
     try {
       let saved: Order;
       if (mode === "create") {
-        const hasProof = !!advance.file && Number(advance.amount) > 0;
+        const hasProof = !credit && advance.length > 0;
+        if (hasProof && !rowsReady(advance)) throw new Error("Fill the amount, date and UTR / reference of every payment screenshot (Payment section), or remove it.");
         if (submit && !taxMode) throw new Error(`Choose 'Inclusive of tax' or 'Exclusive of tax' in the ${digital ? "Services" : "Products"} section.`);
         if (submit && !hasProof && !digital && !credit) throw new Error("Attach the advance payment proof (Advance payment section) before submitting.");
         if (credit && creditReason.trim().length < 3) throw new Error("Write a short reason for the credit order (Payment section).");
@@ -233,10 +234,11 @@ export function OrderForm({
         });
         try {
           if (hasProof) {
-            await ordersService.addPayment(saved.id, {
-              file: advance.file!, amount: advance.amount, mode: advance.mode, paid_on: advance.paid_on,
-              reference: advance.reference.trim() || undefined,
-            });
+            const { failed } = await saveRows(saved.id, advance);
+            if (failed.length) {
+              throw new Error(`${advance.length - failed.length} of ${advance.length} payment proofs saved. Not saved: `
+                + failed.map((f) => `${f.file?.name}: ${f.error}`).join("; ") + " — add them again on the order.");
+            }
           }
           if (submit) saved = await ordersService.submit(saved.id);
         } catch (inner) {
@@ -467,7 +469,7 @@ export function OrderForm({
               )}
             </div>
           )}
-          {!credit && <PaymentFields value={advance} onChange={setAdvance} />}
+          {!credit && <MultiPaymentFields rows={advance} onChange={setAdvance} idPrefix="adv" />}
         </Section>
       )}
 

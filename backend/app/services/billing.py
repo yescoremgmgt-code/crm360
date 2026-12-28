@@ -322,10 +322,25 @@ FIRST_BILL_NO = 3861
 
 
 def _next_number(db: Session, business: str, fy: str | None = None) -> int:
-    return db.execute(text(
-        "INSERT INTO invoice_counters (business, fy, last_no) VALUES (:b, 'all', :first) "
-        "ON CONFLICT (business, fy) DO UPDATE SET last_no = invoice_counters.last_no + 1 RETURNING last_no"
-    ), {"b": business, "first": FIRST_BILL_NO}).scalar_one()
+    for _ in range(1000):
+        n = db.execute(text(
+            "INSERT INTO invoice_counters (business, fy, last_no) VALUES (:b, 'all', :first) "
+            "ON CONFLICT (business, fy) DO UPDATE SET last_no = invoice_counters.last_no + 1 RETURNING last_no"
+        ), {"b": business, "first": FIRST_BILL_NO}).scalar_one()
+        # v2.98: skip a number already used by a bill recorded from other software
+        if not db.scalar(select(Invoice.id).where(Invoice.business == business, Invoice.invoice_no == str(n))):
+            return n
+    raise ServiceError("Couldn't find a free bill number.")
+
+
+def _other_seq(db: Session, business: str, number: str) -> int:
+    """v2.98: a bill from other software gets a negative seq (never one of the CRM's own numbers)."""
+    digits = "".join(ch for ch in number if ch.isdigit())[-9:]
+    base_n = -(int(digits) if digits else 1)
+    n = base_n
+    while db.scalar(select(Invoice.id).where(Invoice.business == business, Invoice.seq == n)):
+        n -= 1_000_000_000
+    return n
 
 
 def fit_rates(items: list[dict], intra: bool, target) -> dict:
@@ -500,7 +515,9 @@ def _bill_type(order: SalesOrder | None, data: dict, business: str, move_from: I
     return "digital" if business == "yce_network" else "printing"
 
 
-def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: Invoice | None = None) -> Invoice:
+def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: Invoice | None = None,
+           other: dict | None = None) -> Invoice:
+    """other (v2.98): a bill made in other software — {"invoice_no", "original_file_id"}: keeps its own number."""
     if not can_make_bills(user) and move_from is None:
         raise ForbiddenError("Only salespeople, management and the Boss can make bills.")
     business = data.get("business")
@@ -557,12 +574,19 @@ def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: In
         inv_date = date.fromisoformat(inv_date)
     if inv_date > today():
         raise ServiceError("The bill date can't be in the future.", field="invoice_date")
-    if (today() - inv_date).days > 30 and not is_boss(user) and move_from is None:
+    if (today() - inv_date).days > 30 and not is_boss(user) and move_from is None and other is None:
         raise ServiceError("Bills can be dated at most 30 days back.", field="invoice_date")
     fy = fy_of(inv_date)
-    seq = _next_number(db, business, fy)
+    if other is not None:
+        number = other["invoice_no"]
+        seq = _other_seq(db, business, number)
+    else:
+        seq = _next_number(db, business, fy)
+        number = str(seq)
     inv = Invoice(
-        invoice_no=str(seq), business=business, fy=fy, seq=seq, invoice_date=inv_date,
+        invoice_no=number, business=business, fy=fy, seq=seq, invoice_date=inv_date,
+        source="other" if other is not None else "crm",
+        original_file_id=other.get("original_file_id") if other is not None else None,
         order_id=order.id if order else None, replaces_id=move_from.id if move_from else None,
         bill_type=_bill_type(order, data, business, move_from),
         delivery_charges=_bill_dc(_bill_type(order, data, business, move_from), data, order,
@@ -590,8 +614,8 @@ def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: In
         db.add(InvoiceItem(invoice_id=inv.id, position=pos, **ln))
     db.flush()
 
-    if move_from is not None:
-        return inv  # v2.86: move_business() logs and notifies
+    if move_from is not None or other is not None:
+        return inv  # v2.86: move_business() logs and notifies; v2.98: other_bills.record() does
     log_activity(db, actor_id=user.id, action="billing.invoice_created", entity_type="invoice", entity_id=inv.id,
                  details={"invoice_no": inv.invoice_no, "business": BUSINESSES[business], "customer": name,
                           "order": order.order_code if order else None, "grand_total": str(inv.grand_total),
@@ -754,6 +778,9 @@ def move_business(db: Session, user: User, inv: Invoice, order: SalesOrder | Non
     new_business = data["business"]
     if new_business not in BUSINESSES:
         raise ServiceError("Choose a business.", field="business")
+    if getattr(inv, "source", "crm") == "other":  # v2.98
+        raise ServiceError("A bill from other software keeps its business. Cancel it and record it again instead.",
+                           field="business")
     p = db.get(BillingProfile, new_business)
     if p is None or not p.is_active:
         raise ServiceError(f"{BUSINESSES[new_business]}'s billing details aren't set up yet. The Boss can add them in "
@@ -944,6 +971,7 @@ def _move_links(inv: Invoice) -> dict:
 def invoice_out(inv: Invoice, order_code: str | None = None) -> dict:
     return {
         "id": inv.id, "invoice_no": inv.invoice_no, "old_invoice_no": getattr(inv, "old_invoice_no", None),
+        "source": getattr(inv, "source", "crm"), "original_file_id": getattr(inv, "original_file_id", None),  # v2.98
         "bill_type": inv.bill_type, "bill_type_label": BILL_TYPES.get(inv.bill_type, "Printing"),
         "delivery_charges": inv.delivery_charges, "delivery_charges_label": DC_PRINT.get(inv.delivery_charges or ""),
         "business": inv.business, "business_label": BUSINESSES[inv.business],

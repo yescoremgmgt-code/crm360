@@ -2,7 +2,7 @@
 from datetime import date
 from decimal import Decimal
 
-from fastapi import APIRouter, File, Request, UploadFile
+from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.encoders import jsonable_encoder
 from pydantic import BaseModel, Field
 
@@ -347,7 +347,8 @@ def list_bills(user: CurrentUser, db: DbDep, q: str | None = None, business: str
     rows, total = svc.listing(db, user, q=q, business=business, start=start, end=end, status=status, page=page,
                               page_size=page_size, bill_type=bill_type)
     codes = {o.id: o.order_code for o in db.query(SalesOrder).filter(SalesOrder.id.in_([r.order_id for r in rows if r.order_id]))}
-    return {"items": [{"id": r.id, "invoice_no": r.invoice_no, "old_invoice_no": r.old_invoice_no, "bill_type": r.bill_type, "business_label": svc.BUSINESSES[r.business],
+    return {"items": [{"id": r.id, "invoice_no": r.invoice_no, "old_invoice_no": r.old_invoice_no, "bill_type": r.bill_type,
+                       "source": getattr(r, "source", "crm"), "business_label": svc.BUSINESSES[r.business],
                        "invoice_date": r.invoice_date, "customer_name": r.customer_name,
                        "customer_company": r.customer_company, "order_id": r.order_id,
                        "order_code": codes.get(r.order_id), "grand_total": r.grand_total, "status": r.status,
@@ -361,6 +362,58 @@ def create_bill(payload: BillIn, request: Request, user: CurrentUser, db: DbDep)
     inv = svc.create(db, user, data, ip=client_ip(request))
     db.commit()
     return {"id": inv.id, "invoice_no": inv.invoice_no}
+
+
+# ----------------------------------------------------------------------------- v2.98: bills from other software
+
+class OtherLineIn(BaseModel):
+    service: str | None = Field(default=None, max_length=160)
+    description: str = Field(min_length=2, max_length=1000)
+    hsn: str | None = Field(default=None, max_length=10)
+    quantity: Decimal = Field(gt=0, le=100_000_000)
+    unit: str | None = Field(default=None, max_length=20)
+    rate: Decimal = Field(ge=0, le=100_000_000)
+    gst_rate: int
+
+
+class OtherBillIn(BaseModel):
+    business: str = Field(pattern=BUSINESS_RE)
+    invoice_no: str = Field(min_length=1, max_length=30)
+    invoice_date: date
+    seller: str | None = Field(default=None, max_length=200)
+    salesperson_id: int | None = None
+    customer_name: str = Field(min_length=2, max_length=200)
+    customer_phone: str = Field(min_length=10, max_length=40)
+    customer_address: str | None = Field(default=None, max_length=1000)
+    customer_gstin: str | None = Field(default=None, max_length=15)
+    customer_state: str | None = Field(default=None, max_length=60)
+    notes: str | None = Field(default=None, max_length=2000)
+    expected_total: Decimal | None = Field(default=None, ge=0, le=1_000_000_000)
+    items: list[OtherLineIn] = Field(min_length=1, max_length=30)
+
+
+@router.post("/bills/other/read")
+async def other_read(user: CurrentUser, db: DbDep, file: UploadFile = File(...)) -> dict:
+    from app.services import other_bills
+    from app.services import orders as order_svc
+
+    data = await file.read(other_bills.MAX_PDF + 1)
+    out = other_bills.read(db, user, data)
+    out["salespeople"] = [{"id": u.id, "name": u.full_name} for u in order_svc.people_with_role(db, "salesperson")
+                          if u.is_active and "salesperson" in (u.work_roles or [])]
+    return jsonable_encoder(out)
+
+
+@router.post("/bills/other")
+async def other_record(request: Request, user: CurrentUser, db: DbDep, file: UploadFile = File(...),
+                       payload: str = Form(...)) -> dict:
+    from app.services import other_bills
+
+    data = OtherBillIn.model_validate_json(payload)
+    pdf = await file.read(other_bills.MAX_PDF + 1)
+    out = other_bills.record(db, user, data.model_dump(), pdf, file.filename or "", ip=client_ip(request))
+    db.commit()
+    return jsonable_encoder(out)
 
 
 @router.get("/bills/{bill_id}")

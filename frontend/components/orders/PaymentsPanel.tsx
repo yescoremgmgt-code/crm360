@@ -380,56 +380,194 @@ export function payReady(v: PayValue): boolean {
 
 export const emptyPayment = (): PayValue => ({ file: null, amount: "", mode: "upi", paid_on: todayISO(), reference: "", read: null });
 
+/** v2.99 (Boss, 28 Dec 2026): several screenshots at once — each becomes its own payment (its own UTR). */
+export type PayRow = PayValue & { key: string; url: string | null; error?: string | null; reading?: boolean };
+const MAX_AT_ONCE = 10;
+
+export const rowsReady = (rows: PayRow[]) => rows.length > 0 && rows.every((r) => !r.reading && payReady(r));
+export const rowsTotal = (rows: PayRow[]) => rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
+
+/** Save every row as its own payment, one after another. Returns the rows that failed (with the reason) and the
+ * last summary. */
+export async function saveRows(orderId: number, rows: PayRow[], extra: { note?: string; checkpoint?: string } = {}):
+  Promise<{ failed: PayRow[]; summary: PaymentSummary | null }> {
+  const failed: PayRow[] = [];
+  let summary: PaymentSummary | null = null;
+  for (const r of rows) {
+    try {
+      summary = await ordersService.addPayment(orderId, {
+        file: r.file!, amount: r.amount, mode: r.mode, paid_on: r.paid_on, reference: r.reference.trim() || undefined,
+        note: extra.note, checkpoint: extra.checkpoint,
+      });
+    } catch (e) {
+      failed.push({ ...r, error: errorMessage(e) });
+    }
+  }
+  return { failed, summary };
+}
+
+export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
+  rows: PayRow[];
+  onChange: (fn: (rows: PayRow[]) => PayRow[]) => void;
+  idPrefix?: string;
+}) {
+  const [drag, setDrag] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+
+  async function add(files: File[]) {
+    setNote(null);
+    const ok = files.filter((f) => f.type.startsWith("image/") || f.type === "application/pdf");
+    const room = MAX_AT_ONCE - rows.length;
+    const fresh = ok.filter((f) => !rows.some((r) => r.file && r.file.name === f.name && r.file.size === f.size)).slice(0, Math.max(room, 0));
+    if (ok.length > fresh.length) setNote(room <= 0 || ok.length - fresh.length > 0 ? `Up to ${MAX_AT_ONCE} screenshots at once; duplicates are skipped.` : null);
+    if (!fresh.length) return;
+    const base = rows[rows.length - 1];
+    const made: PayRow[] = fresh.map((f) => ({
+      ...emptyPayment(), mode: base?.mode ?? "upi", file: f, key: `${Date.now()}-${Math.random()}`,
+      url: f.type.startsWith("image/") ? URL.createObjectURL(f) : null, reading: true,
+    }));
+    onChange((rs) => [...rs, ...made]);
+    await Promise.all(made.map(async (row) => {
+      let patch: Partial<PayRow>;
+      try {
+        const r = ordersService.readProof(row.file!);
+        const read = await r;
+        patch = {
+          read, reference: read.reference ?? "", amount: read.amount ? String(read.amount) : "",
+          paid_on: read.date && read.date <= todayISO() ? read.date : row.paid_on,
+        };
+      } catch {
+        patch = { read: { status: "failed", reference: null, message: "The proof couldn't be read — type the number." } };
+      }
+      onChange((rs) => rs.map((x) => (x.key === row.key ? { ...x, ...patch, reading: false } : x)));
+    }));
+  }
+
+  const set = (key: string, v: Partial<PayRow>) => onChange((rs) => rs.map((x) => (x.key === key ? { ...x, ...v, error: null } : x)));
+  const remove = (key: string) => onChange((rs) => {
+    const r = rs.find((x) => x.key === key);
+    if (r?.url) URL.revokeObjectURL(r.url);
+    return rs.filter((x) => x.key !== key);
+  });
+  const refs = rows.map((r) => r.reference.replace(/[^0-9a-z]/gi, "").toUpperCase()).filter((x) => x.length >= 6);
+  const dupRef = (r: PayRow) => {
+    const k = r.reference.replace(/[^0-9a-z]/gi, "").toUpperCase();
+    return k.length >= 6 && refs.filter((x) => x === k).length > 1;
+  };
+
+  return (
+    <div onPaste={(e) => { const fs = Array.from(e.clipboardData.files) as File[]; if (fs.length) { e.preventDefault(); void add(fs); } }}>
+      <label
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
+        onDrop={(e) => { e.preventDefault(); setDrag(false); void add(Array.from(e.dataTransfer.files) as File[]); }}
+        className={cx("flex cursor-pointer flex-col items-center justify-center gap-1 rounded-lg border-2 border-dashed p-4 text-center text-sm",
+          drag ? "border-navy-500 bg-navy-50" : "border-slate-300 hover:bg-slate-50")}>
+        <span className="font-medium text-slate-800">{rows.length ? "Add more screenshots" : "Payment proof(s) *"} <span className="font-normal text-slate-500">— photo / screenshot / PDF</span></span>
+        <span className="text-xs text-slate-500">Choose several at once, drag them here, or paste (Ctrl+V). Each screenshot is saved as its own payment (up to {MAX_AT_ONCE}).</span>
+        <input type="file" multiple accept="image/*,application/pdf" className="hidden"
+          onChange={(e) => { void add(e.target.files ? Array.from(e.target.files) : []); e.target.value = ""; }} />
+      </label>
+      {note && <p className="mt-1.5 text-xs text-amber-700">{note}</p>}
+      <div className="mt-3 space-y-3">
+        {rows.map((r, i) => {
+          const needsRef = !["cash", "other"].includes(r.mode);
+          const amountDiffers = r.read?.amount && r.amount && Math.abs(Number(r.amount) - r.read.amount) > 0.5;
+          return (
+            <div key={r.key} className={cx("rounded-lg border p-3", r.error ? "border-red-300 bg-red-50/40" : "border-slate-200")}>
+              <div className="mb-2 flex items-start gap-3">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {r.url ? <img src={r.url} alt="" className="h-16 w-16 shrink-0 rounded border border-slate-200 object-cover" />
+                  : <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-50 text-xs text-slate-500">PDF</div>}
+                <div className="min-w-0 flex-1 text-xs">
+                  <div className="truncate font-medium text-slate-800">{i + 1}. {r.file?.name}</div>
+                  {r.reading && <p className="mt-1 text-slate-500">Reading the proof…</p>}
+                  {!r.reading && r.read && needsRef && (
+                    <p className={cx("mt-1 rounded px-1.5 py-0.5",
+                      r.read.status === "found" ? "bg-emerald-50 text-emerald-800" : r.read.status === "none" ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-600")}>
+                      {r.read.status === "found" && <>Read: <b>{r.read.reference}</b>{r.read.amount ? <> · ₹{r.read.amount.toLocaleString("en-IN")}</> : null} — check below.</>}
+                      {r.read.status === "none" && <>No UTR / reference found — saved like this it counts as <b>without proof</b>.</>}
+                      {r.read.status === "failed" && <>{r.read.message ?? "Couldn't read it."} Type the number.</>}
+                    </p>
+                  )}
+                  {dupRef(r) && <p className="mt-1 font-medium text-red-700">Same UTR as another screenshot here — remove the duplicate.</p>}
+                  {r.error && <p className="mt-1 font-medium text-red-700">Not saved: {r.error}</p>}
+                </div>
+                <button type="button" onClick={() => remove(r.key)} aria-label={`Remove screenshot ${i + 1}`}
+                  className="rounded-md p-1.5 text-slate-400 hover:bg-red-50 hover:text-red-700"><Trash2 className="h-4 w-4" aria-hidden /></button>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-4">
+                <Field label="Amount (₹) *" name={`${idPrefix}-amt-${i}`} type="number" min={1} step="0.01" value={r.amount}
+                  onChange={(e) => set(r.key, { amount: e.target.value })}
+                  hint={amountDiffers ? `Proof shows ₹${r.read!.amount!.toLocaleString("en-IN")}` : undefined} />
+                <SelectField label="Paid by *" name={`${idPrefix}-mode-${i}`} value={r.mode} onChange={(v) => set(r.key, { mode: v })}
+                  options={PAYMENT_MODES.map(([k, l]) => ({ value: k, label: l }))} />
+                <Field label="Date *" name={`${idPrefix}-date-${i}`} type="date" max={todayISO()} value={r.paid_on} onChange={(e) => set(r.key, { paid_on: e.target.value })} />
+                <Field label={!needsRef ? "Receipt no." : r.mode === "cheque" ? "Cheque no." : "UTR / UPI Ref"} name={`${idPrefix}-ref-${i}`}
+                  value={r.reference} maxLength={80} onChange={(e) => set(r.key, { reference: e.target.value })} />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 /** v2.43: the Boss says which payment this is (advance / 2nd / final). */
 const CHECKPOINT_CHOICES = [{ value: "advance", label: "Advance" }, { value: "second", label: "2nd payment (50%)" }, { value: "final", label: "Final payment" }];
 
 function AddPayment({ orderId, balance, choose, onClose, onSaved }: {
   orderId: number; balance: string | number | null; choose: string | null; onClose: () => void; onSaved: (s: PaymentSummary) => void;
 }) {
-  const [v, setV] = useState(emptyPayment());
+  const [rows, setRows] = useState<PayRow[]>([]);
   const [cp, setCp] = useState(choose && ["advance", "second", "final"].includes(choose) ? choose : "advance");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [savedSome, setSavedSome] = useState<PaymentSummary | null>(null);
 
   async function save() {
-    if (!v.file) return;
     setBusy(true);
     setError(null);
-    try {
-      onSaved(await ordersService.addPayment(orderId, { file: v.file, amount: v.amount, mode: v.mode, paid_on: v.paid_on, reference: v.reference.trim() || undefined, note: note.trim() || undefined, checkpoint: choose !== null ? cp : undefined }));
-    } catch (e) {
-      setError(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
+    const { failed, summary } = await saveRows(orderId, rows, { note: note.trim() || undefined, checkpoint: choose !== null ? cp : undefined });
+    setBusy(false);
+    if (!failed.length && summary) { onSaved(summary); return; }
+    if (summary) setSavedSome(summary);
+    setRows(failed);
+    setError(`${rows.length - failed.length} saved, ${failed.length} not saved — fix or remove the ones marked in red.`);
   }
 
+  const total = rowsTotal(rows);
+  const bal = balance === null || balance === undefined ? null : Number(balance);
   return (
-    <Modal open onClose={onClose} title="Add payment proof"
+    <Modal open onClose={() => (savedSome ? onSaved(savedSome) : onClose())} title="Add payment proof(s)"
       footer={<>
-        <Button variant="ghost" onClick={onClose}>Cancel</Button>
-        <Button onClick={() => void save()} loading={busy}
-          disabled={!payReady(v)}>
-          Save proof
+        <Button variant="ghost" onClick={() => (savedSome ? onSaved(savedSome) : onClose())}>{savedSome ? "Close" : "Cancel"}</Button>
+        <Button onClick={() => void save()} loading={busy} disabled={!rowsReady(rows)}>
+          {rows.length > 1 ? `Save ${rows.length} payments` : "Save proof"}
         </Button>
       </>}>
-      {balance !== null && balance !== undefined && (Number(balance) < 0
-        ? <p className="mb-3 text-sm text-slate-600">Already received <b>{rupee(String(-Number(balance)))}</b> more than the order amount.</p>
-        : <p className="mb-3 text-sm text-slate-600">Balance on this order: <b>{rupee(balance)}</b> <span className="text-xs text-slate-400">(a bigger amount is allowed)</span></p>)}
+      {bal !== null && (bal < 0
+        ? <p className="mb-3 text-sm text-slate-600">Already received <b>{rupee(String(-bal))}</b> more than the order amount.</p>
+        : <p className="mb-3 text-sm text-slate-600">Balance on this order: <b>{rupee(String(bal))}</b> <span className="text-xs text-slate-400">(a bigger amount is allowed)</span></p>)}
       {choose !== null && (
-        <div className="mb-3"><SelectField label="This payment is" name="pay-cp" value={cp} onChange={setCp} options={CHECKPOINT_CHOICES} /></div>
+        <div className="mb-3"><SelectField label={rows.length > 1 ? "These payments are" : "This payment is"} name="pay-cp" value={cp} onChange={setCp} options={CHECKPOINT_CHOICES} /></div>
       )}
-      <PaymentFields value={v} onChange={setV} />
+      <MultiPaymentFields rows={rows} onChange={setRows} idPrefix="pay" />
+      {rows.length > 0 && (
+        <p className={cx("mt-3 text-right text-sm", bal !== null && bal >= 0 && total > bal + 0.5 ? "font-medium text-amber-700" : "text-slate-700")}>
+          Total <b>{rupee(String(total))}</b>{bal !== null && bal >= 0 ? <> of {rupee(String(bal))} balance{total > bal + 0.5 ? " — more than the balance" : ""}</> : null}
+        </p>
+      )}
       <div className="mt-3">
-        <TextAreaField label="Note (optional)" name="pay-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} />
+        <TextAreaField label="Note (optional — goes on every payment)" name="pay-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} />
       </div>
       <p className="mt-2 text-xs text-slate-500">
-        The UTR / reference number is read from the proof. UPI and bank payments are confirmed automatically when the bank
-        statement is uploaded; cheques, cash and proofs without a reference number are checked by the Boss or Accounts.
-        A wrong entry can be fixed with Edit, or removed with Delete (a reason is recorded on the order timeline).
+        Each screenshot is saved as its own payment with its own UTR / reference number. UPI and bank payments are confirmed
+        automatically when the bank statement is uploaded; cheques, cash and proofs without a reference number are checked by
+        the Boss or Accounts. A wrong entry can be fixed with Edit, or removed with Delete (a reason is recorded on the order timeline).
       </p>
-      {error && <div className="mt-3"><Alert>{error}</Alert></div>}
+      {error && <div className="mt-3"><Alert tone={savedSome ? "amber" : "red"}>{error}</Alert></div>}
     </Modal>
   );
 }
