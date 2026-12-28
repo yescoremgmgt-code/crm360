@@ -379,7 +379,7 @@ export function OrderForm({
         {digital ? (
           <DigitalItems items={items} onChange={changeItems} errors={fieldErrors.items} taxMode={taxMode} />
         ) : (
-          <ProductItems items={items} onChange={changeItems} errors={fieldErrors.items} gst taxMode={taxMode} calculator hideDetails />
+          <ProductItems items={items} onChange={changeItems} errors={fieldErrors.items} gst taxMode={taxMode} calculator />
         )}
       </Section>
 

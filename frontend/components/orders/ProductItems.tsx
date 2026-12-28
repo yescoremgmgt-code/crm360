@@ -262,7 +262,7 @@ export function ProductItems({
                 </div>
               </div>
               {!hideDetails ? (
-                <TextAreaField label="Product details" {...txt("product_details")} rows={2} maxLength={5000} className="sm:col-span-2" />
+                <TextAreaField label="Description" {...txt("product_details")} rows={3} placeholder="Anything about this product — design notes, finishing, special instructions" maxLength={5000} className="sm:col-span-2" />
               ) : it.product_details.trim() !== "" && (
                 <div className="flex items-end gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 sm:col-span-2">
                   <div className="min-w-0 flex-1"><TextAreaField label="Product details (old field — printed on the PDF)" {...txt("product_details")} rows={2} maxLength={5000} /></div>
