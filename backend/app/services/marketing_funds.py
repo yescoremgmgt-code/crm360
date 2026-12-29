@@ -62,7 +62,8 @@ def balances(db: Session, client_ids: list[int]) -> dict[int, dict]:
     for a in accts:
         t = tot.get(a.id) or {"spend": ZERO, "payment": ZERO, "fee": ZERO}
         b = Decimal(a.opening_balance or 0) + t["payment"] - t["spend"] - t["fee"]
-        out[a.mk_client_id] = {"balance": b, "alert_below": a.alert_below, "low": b < Decimal(a.alert_below or 0)}
+        out[a.mk_client_id] = {"balance": b, "alert_below": a.alert_below, "low": b < Decimal(a.alert_below or 0),
+                               "to_collect": ads.to_collect(a, t)}  # v2.102
     return out
 
 

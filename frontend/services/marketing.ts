@@ -14,7 +14,7 @@ export type Area = "social" | "ads" | "seo" | "blogs" | "shoots";
 export interface MkHandler { area: Area; label: string; user: Ref | null }
 export const KIND_AREA: Record<ItemKind, Area> = { post: "social", reel: "social", blog: "blogs", shoot: "shoots", seo: "seo" };
 export interface MkProgress { kind: ItemKind; label: string; planned: number | null; done: number }
-export interface MkFundsBrief { balance: Money; alert_below: Money; low: boolean }
+export interface MkFundsBrief { balance: Money; alert_below: Money; low: boolean; to_collect?: Money } // v2.102
 export interface MkDashRow extends MkClient { has_plan: boolean; progress: MkProgress[]; behind: boolean; campaigns: number; ad_spent: Money; ad_budget: Money; funds: MkFundsBrief | null }
 export interface MkDashboard { month: string; clients: MkDashRow[]; is_boss: boolean; me: number; team: Ref[]; low_funds: number }
 
@@ -25,7 +25,7 @@ export interface MkPlan {
 export interface MkItem { id: number; kind: ItemKind; kind_label: string; done_on: string; platform: string | null; title: string | null; link: string | null; note: string | null; done_by: Ref | null }
 export interface MkMetric { id?: number; metric: string; target: Money | null; achieved: Money; percent?: number | null; cost_per?: Money | null }
 export interface MkCampaign {
-  id: number; platform: "meta" | "google"; platform_label: string; name: string; objective: string | null; budget: Money; spent: Money;
+  id: number; platform: "meta" | "google"; platform_label: string; name: string; objective: string | null; budget: Money; spent: Money; left?: Money; // v2.102: budget − spent
   start_date: string | null; end_date: string | null; note: string | null; month: string; metrics: MkMetric[];
 }
 export interface MkClientMonth {

@@ -346,6 +346,7 @@ def campaign_out(k: MkCampaign) -> dict:
     spent = Decimal(k.spent or 0)
     return {"id": k.id, "platform": k.platform, "platform_label": AD_PLATFORMS[k.platform], "name": k.name,
             "objective": k.objective, "budget": k.budget, "spent": k.spent, "start_date": k.start_date,
+            "left": Decimal(k.budget or 0) - spent,  # v2.102: left to spend (negative = over budget)
             "end_date": k.end_date, "note": k.note, "month": k.month,
             "metrics": [{"id": m.id, "metric": m.metric, "target": m.target, "achieved": m.achieved,
                          "percent": (int(m.achieved / m.target * 100) if m.target else None),
@@ -581,7 +582,12 @@ def client_period(db: Session, user: User, client_id: int, start: date, end: dat
         per = st["period"]
         fund = {k: Decimal(per[k]) for k in ("opening", "paid", "spend", "fee", "closing")}
         fund["payments"] = [e for e in reversed(st["entries"]) if e["kind"] == "payment"]
+        fund["fees"] = [e for e in reversed(st["entries"]) if e["kind"] == "fee"]
+        fund["to_collect_now"] = Decimal(st["client"]["to_collect"])  # v2.102: till date, all entries
+    budget = sum((Decimal(k.budget or 0) for k in cs), Decimal(0))
+    camp_spent = sum((Decimal(k.spent or 0) for k in cs), Decimal(0))
     return {"client": client_out(c), "start": start, "end": end, "plan": plan_out(plan), "progress": list(prog.values()),
+            "ad_budget": budget, "ad_spent": camp_spent, "ad_left": budget - camp_spent,  # v2.102
             "items": [item_out(i) for i in its], "campaigns": [campaign_out(k) for k in cs],
             "funds": fund, "service": service_payments(db, c.phone, start, end)}
 
@@ -714,7 +720,10 @@ def report_pdf(db: Session, user: User, client_id: int, start: date, end: date) 
         for k in data["campaigns"]:
             title = f"{k['platform_label']} — {k['name']}" + (f" (objective: {k['objective']})" if k["objective"] else "")
             story.append(para(title, size=9.5, b=True))
-            story.append(para(f"Budget {_rs(k['budget'], rupee)} · Spent {_rs(k['spent'], rupee)}", size=8.5, color=muted))
+            left = Decimal(k["left"])
+            story.append(para(f"Budget {_rs(k['budget'], rupee)} · Spent {_rs(k['spent'], rupee)} · "
+                              + (f"Left to spend {_rs(left, rupee)}" if left >= 0 else f"Over budget by {_rs(-left, rupee)}"),
+                              size=8.5, color=muted if left >= 0 else bad))
             story.append(Spacer(1, 1 * mm))
             rows = [head_row("Result", "Target", "Achieved", "Cost per result")]
             for m in k["metrics"]:
@@ -728,25 +737,25 @@ def report_pdf(db: Session, user: User, client_id: int, start: date, end: date) 
         total_spent = sum((Decimal(k["spent"]) for k in data["campaigns"]), Decimal(0))
         story.append(para(f"Total ad spend (campaigns): {_rs(total_spent, rupee)}", size=9.5, b=True))
 
-    # v2.44 / v2.101: ad funds for the dates, with each amount received from the client
+    # v2.102 (Boss, 29 Dec 2026): ad money for the dates — budget / spent / left to spend, and what the client still
+    # owes for what was actually spent after their payments. Our fee is billed separately.
     fm = data["funds"]
-    if fm and any(fm[k] for k in ("opening", "paid", "spend", "fee", "closing")):
-        def bal(v: Decimal) -> str:
-            return f"{_rs(v, rupee)} with us" if v > 0 else (f"{_rs(-v, rupee)} due" if v < 0 else f"{rupee}0.00")
+    if fm and (fm["paid"] or fm["spend"] or fm["fee"] or fm["to_collect_now"] or data["ad_budget"]):
+        def owe(v: Decimal) -> str:
+            return _rs(v, rupee) if v > 0 else (f"Advance {_rs(-v, rupee)}" if v < 0 else f"{rupee}0.00")
 
-        story += [Spacer(1, 4 * mm), para("Ad funds", size=11, b=True, color=brand), Spacer(1, 1.5 * mm)]
+        story += [Spacer(1, 4 * mm), para("Ad account", size=11, b=True, color=brand), Spacer(1, 1.5 * mm)]
         rows = [head_row("", "Amount", right=(1,))]
-        for label, v, b in ((f"Balance on {start:%d %b %Y}", bal(fm["opening"]), False),
-                            ("Received from you for ads", _rs(fm["paid"], rupee), False),
-                            ("Ad spend", "- " + _rs(fm["spend"], rupee), False), ("Our fee", "- " + _rs(fm["fee"], rupee), False),
-                            (f"Balance on {end:%d %b %Y}", bal(fm["closing"]), True)):
-            if label == "Our fee" and not fm["fee"]:
-                continue
-            rows.append([para(label, size=9.5, b=b),
-                         para(v, size=9.5, b=b, align=TA_RIGHT, color=(bad if b and fm["closing"] < 0 else ink))])
+        period_owe = fm["spend"] - fm["paid"]
+        for label, v, b, red in (("Ad budget (ads in these dates)", _rs(data["ad_budget"], rupee), False, False),
+                                 ("Spent", _rs(fm["spend"], rupee), False, False),
+                                 ("Left to spend", _rs(data["ad_left"], rupee) if data["ad_left"] >= 0
+                                  else f"Over budget by {_rs(-data['ad_left'], rupee)}", False, data["ad_left"] < 0),
+                                 ("Received from you for ads", _rs(fm["paid"], rupee), False, False),
+                                 ("To collect for these dates (spent − received)", owe(period_owe), False, period_owe > 0),
+                                 ("Total to collect till date", owe(fm["to_collect_now"]), True, fm["to_collect_now"] > 0)):
+            rows.append([para(label, size=9.5, b=b), para(v, size=9.5, b=b, align=TA_RIGHT, color=bad if red else ink)])
         story.append(table(rows, [W - 60 * mm, 60 * mm]))
-        if fm["closing"] < 0:
-            story += [Spacer(1, 2 * mm), para("Please top up the ad funds so the ads keep running.", size=9, color=bad)]
         story += [Spacer(1, 4 * mm), para("Ad funds received from you", size=11, b=True, color=brand), Spacer(1, 1.5 * mm)]
         rows = [head_row("Date", "Mode", "Reference", "Amount", right=(3,))]
         for e in fm["payments"]:
@@ -758,6 +767,15 @@ def report_pdf(db: Session, user: User, client_id: int, start: date, end: date) 
         else:
             rows.append([para("Total", size=9.5, b=True), "", "", para(_rs(fm["paid"], rupee), size=9.5, b=True, align=TA_RIGHT)])
         story.append(table(rows, [30 * mm, 35 * mm, W - 105 * mm, 40 * mm]))
+        if fm["fees"]:
+            story += [Spacer(1, 4 * mm), para("Our fee (billed separately)", size=11, b=True, color=brand), Spacer(1, 1.5 * mm)]
+            rows = [head_row("Date", "For", "Amount", right=(2,))]
+            for e in fm["fees"]:
+                rows.append([para(date.fromisoformat(e["entry_date"]).strftime("%d %b %Y"), size=9),
+                             para(e["description"] or e["note"] or "Our fee", size=9),
+                             para(_rs(Decimal(e["amount"]), rupee), size=9, align=TA_RIGHT)])
+            rows.append([para("Total", size=9.5, b=True), "", para(_rs(fm["fee"], rupee), size=9.5, b=True, align=TA_RIGHT)])
+            story.append(table(rows, [30 * mm, W - 70 * mm, 40 * mm]))
 
     # v2.101: payments for our services (Digital Marketing orders / bills)
     sv = data["service"]

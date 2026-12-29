@@ -110,7 +110,15 @@ def client_out(c: AdClient, t: dict[str, Decimal] | None = None) -> dict:
             "opening_balance": str(c.opening_balance or ZERO), "default_fee": str(c.default_fee) if c.default_fee is not None else None,
             "notes": c.notes, "is_active": c.is_active,
             "total_spend": str(t["spend"]), "total_paid": str(t["payment"]), "total_fee": str(t["fee"]),
-            "balance": str(bal), "balance_status": balance_label(bal)}
+            "balance": str(bal), "balance_status": balance_label(bal),
+            # v2.102 (Boss, 29 Dec 2026): what the client owes for ads actually spent, after their payments
+            # (our fee is billed separately, so it is not in here). Negative = advance with us.
+            "to_collect": str(to_collect(c, t))}
+
+
+def to_collect(c: AdClient, t: dict[str, Decimal] | None) -> Decimal:
+    t = t or {"spend": ZERO, "payment": ZERO, "fee": ZERO}
+    return t["spend"] - t["payment"] - Decimal(c.opening_balance or 0)
 
 
 def _client(db: Session, client_id: int) -> AdClient:

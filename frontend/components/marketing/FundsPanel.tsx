@@ -27,6 +27,9 @@ export function FundsPanel({ clientId, onChanged }: { clientId: number; onChange
 
   if (!data) return error ? <Alert>{error}</Alert> : <Spinner />;
   const bal = Number(data.client.balance);
+  // v2.102: the big figure is what the client still owes for ads actually spent (spend − payments − opening);
+  // our fee is billed separately, so it isn't in it
+  const owe = Number(data.client.to_collect ?? -bal);
   const opts = { kinds: { spend: "Ad spend", payment: "Payment received", fee: "Our fee" }, platforms: data.options.platforms, modes: data.options.modes, people: [] };
   const client = { id: data.client.id, name: data.client.name, default_fee: data.settings.default_fee };
   const save = (form: FormData, entry?: AdEntry) => entry ? marketingService.fundsEdit(clientId, entry.id, form) : marketingService.fundsAdd(clientId, form);
@@ -34,19 +37,20 @@ export function FundsPanel({ clientId, onChanged }: { clientId: number; onChange
   return (
     <div className="space-y-4">
       {error && <Alert>{error}</Alert>}
-      <Card className={cx("p-4", bal < 0 ? "border-red-200 bg-red-50/60" : data.low ? "border-amber-200 bg-amber-50/60" : "")}>
+      <Card className={cx("p-4", owe > 0 ? "border-red-200 bg-red-50/60" : "")}>
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-slate-500"><Wallet className="h-3.5 w-3.5" />Ad funds balance</div>
-            <div className={cx("text-3xl font-bold tabular-nums", bal < 0 ? "text-red-600" : bal > 0 ? "text-emerald-700" : "text-slate-800")}>
-              {bal < 0 ? "− " : ""}{inr(Math.abs(bal))}
+            <div className="flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-slate-500"><Wallet className="h-3.5 w-3.5" />{owe > 0 ? "To collect from client" : owe < 0 ? "Advance with us" : "Ad funds"}</div>
+            <div className={cx("text-3xl font-bold tabular-nums", owe > 0 ? "text-red-600" : owe < 0 ? "text-emerald-700" : "text-slate-800")}>
+              {owe === 0 ? "Settled" : inr(Math.abs(owe))}
             </div>
             <div className="text-sm text-slate-600">
-              {bal < 0 ? "In minus — we are spending our own money" : bal > 0 ? "Remaining with us" : "Settled"}
-              {data.low && bal >= 0 && <span className="ml-1 font-medium text-amber-700">· below the warning amount</span>}
+              {owe > 0 ? "Ads spent more than the client has paid" : owe < 0 ? "Client has paid more than the ads spent so far" : "Payments match the ad spend"}
             </div>
             <div className="mt-1 text-xs text-slate-500">
-              Received {inr(data.client.total_paid)} · Ad spend {inr(data.client.total_spend)} · Our fee {inr(data.client.total_fee)}
+              Ad spend {inr(data.client.total_spend)} − Received {inr(data.client.total_paid)}
+              {Number(data.settings.opening_balance) !== 0 && <> − Opening {inr(data.settings.opening_balance)}</>}
+              {Number(data.client.total_fee) > 0 && <> · Our fee {inr(data.client.total_fee)} (billed separately)</>}
             </div>
             {/* v2.44.1: the opening balance is always shown, with a direct Change button for the Boss */}
             <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">

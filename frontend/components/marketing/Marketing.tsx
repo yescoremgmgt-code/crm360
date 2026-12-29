@@ -109,15 +109,11 @@ export function MarketingDashboard({ role }: { role: Role }) {
                 <div className="text-right text-xs text-slate-600">
                   <div className="font-medium">{c.campaigns} campaign{c.campaigns > 1 ? "s" : ""}</div>
                   <div>{inr(c.ad_spent)} of {inr(c.ad_budget)}</div>
+                  {(() => { const l = Number(c.ad_budget) - Number(c.ad_spent); return <div className={l < 0 ? "text-red-600" : "text-slate-500"}>{l < 0 ? `Over by ${inr(-l)}` : `Left ${inr(l)}`}</div>; })()}
                 </div>
               )}
               {c.funds && (
-                <div className="min-w-[90px] text-right text-xs">
-                  <div className="text-slate-500">Funds</div>
-                  <div className={cx("font-semibold tabular-nums", Number(c.funds.balance) < 0 ? "text-red-600" : c.funds.low ? "text-amber-700" : "text-emerald-700")}>
-                    {Number(c.funds.balance) < 0 ? "− " : ""}{inr(Math.abs(Number(c.funds.balance)))}
-                  </div>
-                </div>
+                <div className="min-w-[90px] text-right text-xs"><Owe v={c.funds.to_collect ?? -Number(c.funds.balance)} /></div>
               )}
             </Link>
           ))}
@@ -265,8 +261,8 @@ export function MarketingClient({ id, role }: { id: number; role: Role }) {
         {(["work", "creative", "funds"] as const).map((t) => (
           <button key={t} onClick={() => setTab(t)}
             className={cx("flex-1 rounded-md px-4 py-1.5 text-sm sm:flex-none", tab === t ? "bg-white font-medium text-slate-900 shadow-xs" : "text-slate-600")}>
-            {t === "work" ? "Work" : t === "creative" ? "Designs & videos" : <>Funds{data.funds && <span className={cx("ml-1.5 tabular-nums", Number(data.funds.balance) < 0 ? "text-red-600" : data.funds.low ? "text-amber-700" : "text-emerald-700")}>
-              {Number(data.funds.balance) < 0 ? "− " : ""}{inr(Math.abs(Number(data.funds.balance)))}</span>}</>}
+            {t === "work" ? "Work" : t === "creative" ? "Designs & videos" : <>Funds{data.funds && (() => { const o = Number(data.funds.to_collect ?? -Number(data.funds.balance)); return (
+              <span className={cx("ml-1.5 tabular-nums", o > 0 ? "text-red-600" : "text-emerald-700")}>{o > 0 ? `to collect ${inr(o)}` : o < 0 ? `advance ${inr(-o)}` : ""}</span>); })()}</>}
           </button>
         ))}
       </div>
@@ -342,7 +338,8 @@ export function MarketingClient({ id, role }: { id: number; role: Role }) {
                           {k.name}
                         </div>
                         <div className="text-xs text-slate-500">
-                          {k.objective && <>Objective: {k.objective} · </>}Budget {inr(k.budget)} · Spent <b>{inr(k.spent)}</b>
+                          {k.objective && <>Objective: {k.objective} · </>}Budget {inr(k.budget)} · Spent <b>{inr(k.spent)}</b> · {(() => { const l = Number(k.budget) - Number(k.spent); return l < 0
+                            ? <b className="text-red-600">Over budget by {inr(-l)}</b> : <>Left to spend <b className="text-emerald-700">{inr(l)}</b></>; })()}
                           {(k.start_date || k.end_date) && <> · {k.start_date ? formatDate(k.start_date) : "…"} – {k.end_date ? formatDate(k.end_date) : "…"}</>}
                         </div>
                       </div>
@@ -658,6 +655,21 @@ function ClientReportButton({ id }: { id: number }) {
           </p>
         </Modal>
       )}
+    </>
+  );
+}
+
+
+/** v2.102 (Boss, 29 Dec 2026): what the client still owes for ads actually spent, after their payments (our fee is
+ * billed separately). Negative = advance with us. */
+function Owe({ v }: { v: number | string }) {
+  const o = Number(v);
+  return (
+    <>
+      <div className="text-slate-500">{o > 0 ? "To collect" : o < 0 ? "Advance with us" : "Ad funds"}</div>
+      <div className={cx("font-semibold tabular-nums", o > 0 ? "text-red-600" : o < 0 ? "text-emerald-700" : "text-slate-600")}>
+        {o === 0 ? "Settled" : inr(Math.abs(o))}
+      </div>
     </>
   );
 }

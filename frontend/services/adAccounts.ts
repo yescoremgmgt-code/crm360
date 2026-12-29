@@ -8,7 +8,7 @@ export interface AdClient {
   id: number; name: string; business_name: string | null; phone: string | null; city: string | null;
   business_type: string | null; handled_by_id: number | null; handled_by: string | null;
   opening_balance: string; default_fee: string | null; notes: string | null; is_active: boolean;
-  total_spend: string; total_paid: string; total_fee: string; balance: string; balance_status: BalanceStatus;
+  total_spend: string; total_paid: string; total_fee: string; balance: string; balance_status: BalanceStatus; to_collect?: string; // v2.102
 }
 export interface AdEntry {
   id: number; client_id: number; kind: EntryKind; kind_label: string; entry_date: string; period_to: string | null;
