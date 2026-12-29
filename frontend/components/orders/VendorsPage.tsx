@@ -107,7 +107,13 @@ export function VendorsPage() {
 }
 
 function VendorModal({ vendor, labels, onClose, onSaved }: { vendor: Vendor | null; labels: Record<string, string>; onClose: () => void; onSaved: () => void }) {
-  const [v, setV] = useState<VendorInput>(() => (vendor ? { ...vendor } : { ...EMPTY }));
+  // only the editable fields: the server refuses extra ones such as id / created_at
+  const [v, setV] = useState<VendorInput>(() => {
+    if (!vendor) return { ...EMPTY };
+    const out = { ...EMPTY } as Record<string, unknown>;
+    for (const k of Object.keys(EMPTY)) out[k] = (vendor as unknown as Record<string, unknown>)[k] ?? (EMPTY as unknown as Record<string, unknown>)[k];
+    return out as unknown as VendorInput;
+  });
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const set = (k: keyof VendorInput) => (e: { target: { value: string } }) => setV((p) => ({ ...p, [k]: e.target.value || null }));

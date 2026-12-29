@@ -117,12 +117,14 @@ def move_back(db: Session, user: User, o: SalesOrder, target: str, *, designer_i
         "design": ("design", "designer_assigned"),
         "designing": ("designing", "matter_received"),
         "sales_review": ("sales_review", "pending_review"),
-        "plate": ("plate", "pending"),
+        "plate": ("plate", "final_copy_needed"),  # v2.104.2: the final copy still needs Lallan Sir's approval
         "production": ("production", "in_progress"),
         "packaging": ("packaging", "pending"),
         "dispatch": ("dispatch", "ready_for_dispatch"),
     }[target]
     o.delay_alerted_at = None
+    if target == "plate":
+        _to_plate(db, user, o)
     base._event(db, o, user, "order.stage_moved_back", remarks=reason, frm=before, ip=ip,
                 details={"to": TARGETS[target], "reopened": reopened,
                          "designer": designer.full_name if designer else None})
@@ -210,7 +212,7 @@ def set_stage(db: Session, user: User, o: SalesOrder, target: str, *, designer_i
         "design": ("design", "designer_assigned"),
         "designing": ("designing", "matter_received"),
         "sales_review": ("sales_review", "pending_review"),
-        "plate": ("plate", "pending"),
+        "plate": ("plate", "final_copy_needed"),  # v2.104.2: the final copy still needs Lallan Sir's approval
         "production": ("production", "in_progress"),
         "packaging": ("packaging", "pending"),
         "dispatch": ("dispatch", "ready_for_dispatch"),
@@ -221,8 +223,24 @@ def set_stage(db: Session, user: User, o: SalesOrder, target: str, *, designer_i
         o.dispatched_at = o.dispatched_at or now
         o.delivered_at = o.delivered_at or now
         o.completed_at = o.completed_at or now
+    if target == "plate":
+        _to_plate(db, user, o)
     base._event(db, o, user, "order.stage_set", remarks=(remarks or "").strip() or None, frm=before, ip=ip,
                 details={"to": TARGETS[target], "skipped": skipped,
                          "designer": designer.full_name if designer else None,
                          "dispatch_date": dispatch_date.isoformat() if dispatch_date else None})
     return o
+
+
+def _to_plate(db: Session, user: User, o: SalesOrder) -> None:
+    """v2.104.2 (Boss, 29 Dec 2026): an order put at Plate by Set stage / Move back starts at "Final copy needed" —
+    the plate designer uploads the final copy and Lallan Sir approves it before "Ready to send plate"."""
+    from app.services import plate_team
+
+    o.plate_status = "pending"
+    o.plate_sent_at = None
+    o.plate_pair_id = None
+    o.plate_designer_id = plate_team.choose(db, o)
+    if o.plate_designer_id and o.plate_designer_id != user.id:
+        base._notify(db, [o.plate_designer_id], type="order.plate", title=f"Final copy needed: {o.order_code}",
+                     body=f"{o.customer_name} — stage set to Plate by {user.full_name}", order=o, actor=user)
