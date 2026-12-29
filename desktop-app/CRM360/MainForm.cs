@@ -35,7 +35,7 @@ namespace Crm360
         private bool _hideTipShown;
         private bool _updating;
         private string _lastSession;
-        private DateTime _nextVersionCheck = DateTime.UtcNow.AddSeconds(40);
+        private DateTime _nextVersionCheck = DateTime.UtcNow.AddSeconds(10);
         private bool _firstPageChecked;
 
         public MainForm()
@@ -340,10 +340,13 @@ namespace Crm360
                 _quitItem.Text = _canQuit ? "Quit CRM 360" : "Quit (only Boss / Satish Sir / Lallan Sir)";
                 SetStatus("Connected as " + (Json.Str(d, "name") ?? "?") + " · v" + Config.VersionText);
                 Sync(d);
-                if (DateTime.UtcNow >= _nextVersionCheck)
+                // v1.0.2: the server says its newest app version in every check (every 15 s), so a new version is
+                // picked up within seconds; after a failed try, wait 2 minutes before trying again
+                var latest = Json.Str(d, "app_version");
+                if (IsNewer(latest) && DateTime.UtcNow >= _nextVersionCheck)
                 {
-                    _nextVersionCheck = DateTime.UtcNow.AddMinutes(30);
-                    await CheckUpdate(Json.Str(d, "app_version"));
+                    _nextVersionCheck = DateTime.UtcNow.AddMinutes(2);
+                    await CheckUpdate(latest);
                 }
             }
             catch (Exception ex) { Log.Write("Poll: " + ex); }
@@ -418,15 +421,20 @@ namespace Crm360
 
         // ------------------------------------------------------------------------- self-update
 
+        private static bool IsNewer(string latest)
+        {
+            if (string.IsNullOrEmpty(latest)) return false;
+            Version v;
+            if (!Version.TryParse(latest, out v)) return false;
+            var mine = Config.AppVersion;
+            return new Version(v.Major, v.Minor, Math.Max(v.Build, 0)) > new Version(mine.Major, mine.Minor, Math.Max(mine.Build, 0));
+        }
+
         private async Task CheckUpdate(string latest)
         {
             try
             {
-                if (string.IsNullOrEmpty(latest)) return;
-                Version v;
-                if (!Version.TryParse(latest, out v)) return;
-                var mine = Config.AppVersion;
-                if (new Version(v.Major, v.Minor, Math.Max(v.Build, 0)) <= new Version(mine.Major, mine.Minor, Math.Max(mine.Build, 0))) return;
+                if (!IsNewer(latest)) return;
                 foreach (var f in _alerts.Values) if (!f.Done && f.Info.Kind == "call") return; // not in the middle of a call alert
                 Log.Write("Updating to v" + latest);
                 var bytes = await Api.Download("/api/desktop/app/CRM360.exe");
