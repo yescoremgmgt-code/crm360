@@ -1,10 +1,11 @@
 "use client";
 
-/** v2.72: link this PC to the Windows desktop alerts program (call timer / missed-call popups). */
-import { Copy, Download, MonitorSmartphone, Trash2 } from "lucide-react";
+/** v2.72 → v2.103: the CRM 360 Windows app (CRM360.exe) — download, and the PCs it is running on.
+ * The app links itself when you log in inside it, so there is no link code any more. */
+import { Download, MonitorSmartphone, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
-import { Alert, Button, Card } from "@/components/ui";
+import { Alert, Card } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
 
 type Device = { id: number; name: string; created_at: string; last_seen_at: string | null };
@@ -13,50 +14,20 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-IN", { day: "nume
 
 export function DesktopAlertsCard() {
   const [list, setList] = useState<Device[] | null>(null);
-  const [name, setName] = useState("");
-  const [code, setCode] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const load = useCallback(() => {
     api<Device[]>("/me/desktop-devices").then(setList).catch((e) => setErr(errorMessage(e)));
   }, []);
   useEffect(load, [load]);
 
-  async function link() {
-    setBusy(true);
-    setErr(null);
-    try {
-      const r = await api<{ code: string }>("/me/desktop-devices", { method: "POST", body: { name: name.trim() || "My PC" } });
-      setCode(r.code);
-      setName("");
-      load();
-    } catch (e) {
-      setErr(errorMessage(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function unlink(d: Device) {
-    if (!window.confirm(`Remove "${d.name}"? Its desktop alerts stop at once.`)) return;
+    if (!window.confirm(`Remove "${d.name}"? Its alerts stop until the app links itself again (next time you log in inside it).`)) return;
     try {
       await api(`/me/desktop-devices/${d.id}`, { method: "DELETE" });
       load();
     } catch (e) {
       setErr(errorMessage(e));
-    }
-  }
-
-  async function copy() {
-    if (!code) return;
-    try {
-      await navigator.clipboard.writeText(code);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      /* select it by hand */
     }
   }
 
@@ -78,30 +49,22 @@ export function DesktopAlertsCard() {
           </a>
         </li>
         <li>Open it. If Windows says &quot;Windows protected your PC&quot;, click <b>More info → Run anyway</b> (once).</li>
-        <li>Log in to the CRM in the app window. That&apos;s all — the app links itself and updates itself.</li>
+        <li>
+          The app opens this browser and asks <b>&quot;Open CRM 360?&quot;</b> — click <b>Open</b> and the app is logged in as you
+          (no password). That&apos;s all — the app links itself and updates itself.
+        </li>
       </ol>
+      <a href="/app-login" className="mb-3 inline-flex items-center gap-1.5 rounded-lg bg-navy-900 px-3 py-2 text-sm font-medium text-white hover:bg-navy-800">
+        Log in to the app (one click)
+      </a>
       <p className="mb-3 text-xs text-slate-500">
         It replaces the old PowerShell alert box (removed automatically). Only the Boss, Satish Sir and Lallan Sir can quit it
-        from the tray icon. The link codes below are only for the old box.
+        from the tray icon.
       </p>
       {err && <div className="mb-2"><Alert>{err}</Alert></div>}
-      {code ? (
-        <div className="mb-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm">
-          <div className="mb-1 font-medium text-emerald-900">Link code — paste it into the desktop program now. It is shown only once.</div>
-          <div className="flex items-center gap-2">
-            <code className="flex-1 select-all break-all rounded bg-white px-2 py-1 text-xs ring-1 ring-emerald-200">{code}</code>
-            <Button variant="secondary" onClick={() => void copy()}><Copy className="mr-1 h-4 w-4" aria-hidden />{copied ? "Copied" : "Copy"}</Button>
-          </div>
-          <button type="button" className="mt-2 text-xs text-emerald-800 underline" onClick={() => setCode(null)}>Done</button>
-        </div>
-      ) : (
-        <div className="mb-3 flex flex-wrap gap-2">
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="PC name, e.g. Design desk 2"
-            className="min-w-[200px] flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm" />
-          <Button loading={busy} onClick={() => void link()}>Make link code</Button>
-        </div>
-      )}
       {!!list?.length && (
+        <>
+        <div className="mb-1 text-xs font-medium uppercase tracking-wide text-slate-500">PCs linked to you</div>
         <ul className="divide-y divide-slate-100 text-sm">
           {list.map((d) => (
             <li key={d.id} className="flex items-center justify-between gap-2 py-2">
@@ -117,6 +80,7 @@ export function DesktopAlertsCard() {
             </li>
           ))}
         </ul>
+        </>
       )}
     </Card>
   );

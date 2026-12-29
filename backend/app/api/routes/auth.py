@@ -200,3 +200,58 @@ def change_password(
     )
     db.commit()
     return user
+
+
+
+# ----------------------------------------------------------------------------- v2.104: one-click login for the Windows app
+
+@router.post("/app-pass")
+def app_pass(request: Request, db: DbDep, user: Annotated[User, Depends(get_current_user_allow_temp_password)]) -> dict:
+    """A logged-in browser makes a one-time pass (2 minutes, single use) for the CRM 360 Windows app."""
+    import hashlib
+    import secrets
+    from datetime import timedelta
+
+    from sqlalchemy import text
+
+    from app.services.auth import utcnow
+
+    token = secrets.token_urlsafe(32)
+    now = utcnow()
+    db.execute(text("DELETE FROM app_login_passes WHERE expires_at < :old"), {"old": now - timedelta(days=1)})
+    db.execute(text("INSERT INTO app_login_passes (user_id, token_hash, created_at, expires_at) "
+                    "VALUES (:u, :h, :n, :e)"),
+               {"u": user.id, "h": hashlib.sha256(token.encode()).hexdigest(), "n": now, "e": now + timedelta(minutes=2)})
+    log_activity(db, actor_id=user.id, action="auth.app_pass", entity_type="user", entity_id=user.id,
+                 ip_address=client_ip(request))
+    db.commit()
+    return {"url": f"crm360://login?t={token}"}
+
+
+@router.get("/app-login")
+def app_login(t: str, request: Request, db: DbDep):
+    """Opened by the Windows app (crm360://login?t=…): uses the pass once and logs the app window in."""
+    import hashlib
+
+    from fastapi.responses import RedirectResponse
+    from sqlalchemy import text
+
+    from app.services.auth import utcnow
+
+    if not t or len(t) > 200:
+        return RedirectResponse("/login?app=expired", status_code=303)
+    row = db.execute(text("UPDATE app_login_passes SET used_at = :n WHERE token_hash = :h AND used_at IS NULL "
+                          "AND expires_at > :n RETURNING user_id"),
+                     {"n": utcnow(), "h": hashlib.sha256(t.encode()).hexdigest()}).first()
+    user = db.get(User, row[0]) if row else None
+    if user is None or not user.is_active or getattr(user, "deleted_at", None) is not None:
+        db.commit()
+        return RedirectResponse("/login?app=expired", status_code=303)
+    ip = client_ip(request) or "unknown"
+    new = auth_service.create_session(db, user, ip=ip, user_agent=request.headers.get("user-agent"))
+    log_activity(db, actor_id=user.id, action="auth.login", entity_type="user", entity_id=user.id,
+                 details={"via": "Windows app one-click"}, ip_address=ip)
+    db.commit()
+    resp = RedirectResponse("/", status_code=303)
+    _set_auth_cookies(resp, new.token)
+    return resp

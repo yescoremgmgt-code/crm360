@@ -12,6 +12,7 @@ import type { LoginResponse } from "@/types";
 /** Only allow redirects to paths inside this app (blocks open-redirects). */
 function safeNext(next: string | null, role: "admin" | "employee"): string | null {
   if (!next || !next.startsWith("/") || next.startsWith("//") || next.startsWith("/\\")) return null;
+  if (next === "/app-login") return next; // v2.104: one-click login for the Windows app
   // The Claude connection sign-in page (boss only) is also allowed for the admin.
   if (role === "admin" && next.startsWith("/oauth/authorize?")) return next;
   if (role === "admin" && !next.startsWith("/admin")) return null;
@@ -47,7 +48,7 @@ function LoginForm() {
         ? "/change-password"
         : safeNext(params.get("next"), res.user.role) ?? homeFor(res.user);
       // /oauth/* is served by the backend, not by a page in this app: do a full navigation.
-      if (dest.startsWith("/oauth/")) window.location.assign(dest);
+      if (dest.startsWith("/oauth/") || dest === "/app-login") window.location.assign(dest);
       else router.replace(dest);
     } catch (err) {
       setError(errorMessage(err));

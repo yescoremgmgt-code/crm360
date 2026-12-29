@@ -36,6 +36,7 @@ namespace Crm360
         private bool _updating;
         private string _lastSession;
         private DateTime _nextVersionCheck = DateTime.UtcNow.AddSeconds(40);
+        private bool _firstPageChecked;
 
         public MainForm()
         {
@@ -112,8 +113,10 @@ namespace Crm360
                     var t = _web.CoreWebView2.DocumentTitle;
                     Text = string.IsNullOrEmpty(t) ? Config.AppName : t;
                 };
-                _web.CoreWebView2.Navigate(Config.Server + "/");
+                _web.CoreWebView2.NavigationCompleted += async (s, a) => await AfterFirstPage();
                 _webReady = true;
+                var pass = Handoff.Take();
+                _web.CoreWebView2.Navigate(pass != null ? LoginUrl(pass) : Config.Server + "/");
             }
             catch (WebView2RuntimeNotFoundException)
             {
@@ -131,8 +134,33 @@ namespace Crm360
 
         // ------------------------------------------------------------------------- window
 
+        private static string LoginUrl(string pass)
+        {
+            return Config.Server + "/api/auth/app-login?t=" + Uri.EscapeDataString(pass);
+        }
+
+        /// <summary>v1.0.1: first start with nobody logged in → open the normal browser at /app-login, which hands a
+        /// one-time pass back to the app (crm360://login) — no password to type.</summary>
+        private async Task AfterFirstPage()
+        {
+            if (_firstPageChecked) return;
+            _firstPageChecked = true;
+            try
+            {
+                if (await SessionCookie() != null) return;
+                var asked = Path.Combine(Config.DataDir, "browser-login-asked.txt");
+                if (File.Exists(asked)) return;
+                Directory.CreateDirectory(Config.DataDir);
+                File.WriteAllText(asked, DateTime.Now.ToString("s"));
+                Process.Start(new ProcessStartInfo(Config.Server + "/app-login") { UseShellExecute = true });
+            }
+            catch (Exception ex) { Log.Write("Browser login: " + ex.Message); }
+        }
+
         public void ShowMain()
         {
+            var pass = Handoff.Take();
+            if (pass != null && _webReady) _web.CoreWebView2.Navigate(LoginUrl(pass));
             if (!Visible) Show();
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Maximized;
             Activate();

@@ -33,6 +33,9 @@ namespace Crm360
         {
             bool watchdog = args.Contains("--watchdog");
             bool startup = args.Contains("--startup");
+            // v1.0.1: opened from the browser with crm360://login?t=… (one-click login)
+            var link = args.FirstOrDefault(a => a.StartsWith("crm360:", StringComparison.OrdinalIgnoreCase));
+            if (link != null) Handoff.Save(link);
 
             if (args.Contains("--uninstall"))
             {
@@ -55,14 +58,14 @@ namespace Crm360
                 if (!created)
                 {
                     // already running: a double-click on the shortcut brings the window up
-                    if (!watchdog && !startup)
+                    if (!watchdog && (!startup || link != null))
                     {
                         try { using (var ev = EventWaitHandle.OpenExisting(ShowEventName)) ev.Set(); } catch { }
                     }
                     return;
                 }
                 if (watchdog && QuitFlag.Active()) return;
-                if (startup) QuitFlag.Clear();
+                if (startup || link != null) QuitFlag.Clear();
 
                 Embedded.Extract(Config.InstallDir);
                 Installer.Setup(false);

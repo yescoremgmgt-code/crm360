@@ -40,6 +40,7 @@ namespace Crm360
         /// <summary>Makes sure it starts with Windows and the watchdog task exists (repairs them quietly).</summary>
         public static void Setup(bool full)
         {
+            RegisterLink();
             try
             {
                 using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run"))
@@ -60,6 +61,22 @@ namespace Crm360
             }
         }
 
+        /// <summary>v1.0.1: crm360://login?t=… links (one-click login from a logged-in browser) open this app.</summary>
+        private static void RegisterLink()
+        {
+            try
+            {
+                using (var k = Registry.CurrentUser.CreateSubKey(@"Software\Classes\crm360"))
+                {
+                    k.SetValue("", "URL:CRM 360");
+                    k.SetValue("URL Protocol", "");
+                    using (var icon = k.CreateSubKey("DefaultIcon")) icon.SetValue("", "\"" + Config.ExePath + "\",0");
+                    using (var cmd = k.CreateSubKey(@"shell\open\command")) cmd.SetValue("", "\"" + Config.ExePath + "\" \"%1\"");
+                }
+            }
+            catch (Exception ex) { Log.Write("crm360:// link: " + ex.Message); }
+        }
+
         /// <summary>CRM360.exe --uninstall: no more start with Windows, no watchdog, app closed.</summary>
         public static void Uninstall()
         {
@@ -71,6 +88,7 @@ namespace Crm360
             }
             catch { }
             RunHidden("schtasks.exe", "/Delete /F /TN \"" + Config.TaskName + "\"");
+            try { Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\crm360", false); } catch { }
             foreach (var dir in new[] { Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                                         Environment.GetFolderPath(Environment.SpecialFolder.Programs) })
             {

@@ -204,6 +204,45 @@ namespace Crm360
         }
     }
 
+    /// <summary>v1.0.1: a one-time login pass handed over by the browser (crm360://login?t=…).</summary>
+    internal static class Handoff
+    {
+        private static string FilePath { get { return Path.Combine(Config.DataDir, "handoff.txt"); } }
+
+        public static void Save(string link)
+        {
+            try
+            {
+                var i = link.IndexOf("t=", StringComparison.OrdinalIgnoreCase);
+                if (i < 0) return;
+                var t = link.Substring(i + 2);
+                var amp = t.IndexOf('&');
+                if (amp >= 0) t = t.Substring(0, amp);
+                t = Uri.UnescapeDataString(t.Trim().TrimEnd('/'));
+                if (t.Length < 20 || t.Length > 200) return;
+                Directory.CreateDirectory(Config.DataDir);
+                File.WriteAllText(FilePath, DateTime.UtcNow.Ticks + "\n" + t);
+            }
+            catch { }
+        }
+
+        /// <summary>The waiting pass (once), if it is less than 2 minutes old.</summary>
+        public static string Take()
+        {
+            try
+            {
+                if (!File.Exists(FilePath)) return null;
+                var lines = File.ReadAllText(FilePath).Split('\n');
+                File.Delete(FilePath);
+                long ticks;
+                if (lines.Length < 2 || !long.TryParse(lines[0].Trim(), out ticks)) return null;
+                if (DateTime.UtcNow.Ticks - ticks > TimeSpan.FromMinutes(2).Ticks) return null;
+                return lines[1].Trim();
+            }
+            catch { return null; }
+        }
+    }
+
     /// <summary>Small JSON helpers (JavaScriptSerializer gives Dictionary / object[]).</summary>
     internal static class Json
     {
