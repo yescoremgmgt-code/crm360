@@ -676,7 +676,8 @@ def approve_plate(db: Session, user: User, o: SalesOrder, remarks: str | None, *
         raise ForbiddenError("Only Lallan Sir or the Boss can approve an order for plate, while it is waiting.")
     from app.services import plate_team
 
-    for x in [o] + [p for p in [plate_team.partner(db, o)] if p is not None and p.stage_status in (FINAL_REVIEW, FINAL_NEEDED)]:
+    # v2.100.1: the paired order is approved with it only when it shares the same uploaded proof (Final review)
+    for x in [o] + [p for p in [plate_team.partner(db, o)] if p is not None and p.stage_status == FINAL_REVIEW]:
         before = (x.stage, x.stage_status)
         x.stage_status = READY_TO_SEND  # v2.76: into "Ready to send plate"; v2.97: a linked pair together
         base._event(db, x, user, "order.plate_approved", remarks=(remarks or "").strip() or None, frm=before, ip=ip)
@@ -735,7 +736,8 @@ def final_copies_waiting(db: Session, user: User) -> list[dict]:
     if not plate_approver(user):
         return []
     orders = list(db.scalars(select(SalesOrder).where(
-        SalesOrder.stage == "plate", SalesOrder.stage_status.in_((FINAL_REVIEW, AWAITING_APPROVAL)))))
+        SalesOrder.stage == "plate", SalesOrder.stage_status.in_((FINAL_REVIEW, AWAITING_APPROVAL)))
+        .order_by(SalesOrder.stage_entered_at.asc().nulls_last(), SalesOrder.id)))  # v2.100.1: always the same order
     if not orders:
         return []
     ids = [o.id for o in orders]

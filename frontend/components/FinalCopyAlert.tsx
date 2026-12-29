@@ -50,7 +50,10 @@ export function FinalCopyAlert() {
   const { user } = useAuth();
   const eligible = !!user && (user.role === "admin" || (user.work_roles ?? []).includes("plate"));
   const [list, setList] = useState<Waiting[]>([]);
-  const [idx, setIdx] = useState(0);
+  // v2.100.1: the item is chosen by its order id (not by position), and the one being reviewed is frozen —
+  // the list refreshes every 30 s in any order, which could swap the picture and the Approve button to another order
+  const [curId, setCurId] = useState<number | null>(null);
+  const [reviewing, setReviewing] = useState<Waiting | null>(null);
   const [snoozedUntil, setSnoozedUntil] = useState(0);
   const [view, setView] = useState(false);
   const [reason, setReason] = useState("");
@@ -70,7 +73,6 @@ export function FinalCopyAlert() {
       const fresh = l.some((w) => !known.current.has(w.order_id));
       l.forEach((w) => known.current.add(w.order_id));
       setList(l);
-      setIdx((i) => (i < l.length ? i : 0));
       if (fresh && !first.current) {
         beep();
         setSnoozedUntil(0); // a new final copy always shows, even when snoozed
@@ -90,7 +92,11 @@ export function FinalCopyAlert() {
   }, [eligible, load]);
 
   if (!eligible || list.length === 0) return null;
-  const w = list[Math.min(idx, list.length - 1)];
+  const idx = Math.max(0, list.findIndex((x) => x.order_id === curId));
+  const shown = list[idx];
+  const w = reviewing ?? shown;
+  const openReview = () => { setReviewing(shown); setView(true); setErr(null); };
+  const closeReview = () => { setView(false); setReviewing(null); };
   const hidden = snoozedUntil > Date.now();
   const snooze = () => {
     const until = Date.now() + 10 * 60_000;
@@ -106,9 +112,10 @@ export function FinalCopyAlert() {
       if (kind === "ok") await ordersService.plateApprove(w.order_id, reason.trim());
       else await ordersService.plateSendBack(w.order_id, reason.trim());
       setReason("");
-      setView(false);
-      setList((l) => l.filter((x) => x.order_id !== w.order_id));
-      setIdx(0);
+      const done = w.order_id;
+      closeReview();
+      setList((l) => l.filter((x) => x.order_id !== done));
+      setCurId(null);
     } catch (e) {
       setErr(errorMessage(e));
     } finally {
@@ -152,7 +159,7 @@ export function FinalCopyAlert() {
           </div>
           <div className="flex gap-3 p-4">
             {imgs[0] ? (
-              <button type="button" onClick={() => setView(true)} className="shrink-0 overflow-hidden rounded-lg ring-1 ring-slate-200 hover:ring-2 hover:ring-indigo-400" title="Open and zoom">
+              <button type="button" onClick={openReview} className="shrink-0 overflow-hidden rounded-lg ring-1 ring-slate-200 hover:ring-2 hover:ring-indigo-400" title="Open and zoom">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={ordersService.fileViewUrl(imgs[0].id)} alt="" className="h-24 w-24 object-cover" />
               </button>
@@ -170,11 +177,11 @@ export function FinalCopyAlert() {
               <X className="h-3.5 w-3.5" aria-hidden /> Remind me in 10 min
             </button>
             {list.length > 1 && (
-              <button type="button" onClick={() => setIdx((i) => (i + 1) % list.length)} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100">
+              <button type="button" onClick={() => setCurId(list[(idx + 1) % list.length].order_id)} className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 text-xs text-slate-600 hover:bg-slate-100">
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden /> Next
               </button>
             )}
-            <button type="button" onClick={() => { setView(true); setErr(null); }} disabled={imgs.length === 0 && !w.images.length}
+            <button type="button" onClick={openReview} disabled={imgs.length === 0 && !w.images.length}
               className="ml-auto inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
               <Check className="h-4 w-4" aria-hidden /> Review now
             </button>
@@ -185,11 +192,11 @@ export function FinalCopyAlert() {
         <Lightbox
           items={imgs.map((f) => ({ url: ordersService.fileViewUrl(f.id), name: f.name, content_type: f.type }))}
           title={`Final copy — ${w.order_code} · ${w.customer}`}
-          onClose={() => setView(false)}
+          onClose={closeReview}
           footer={bar}
         />
       ) : (
-        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-black/80" onClick={() => setView(false)}>
+        <div className="fixed inset-0 z-[100] flex flex-col justify-end bg-black/80" onClick={closeReview}>
           <div className="p-4" onClick={(e) => e.stopPropagation()}>
             <p className="mb-3 text-center text-sm text-white/80">This final copy has no picture (PDF/CDR) — <Link href={w.link} className="underline">open the order</Link> to see it.</p>
             {bar}

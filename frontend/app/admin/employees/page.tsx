@@ -34,6 +34,7 @@ const WORK_ROLES: [string, string][] = [
   ["designer_incharge", "Designer In-charge (reassigns design jobs, designers' attendance)"], // v2.52
   ["plate_designer", "Plate designer (makes plate proofs, Plates board, sends plate e-mail)"], // v2.97
   ["plate", "Plate processing (approves final copies, like Lallan Sir)"],
+  ["analytics", "Analytics (sees the order Analytics page)"], // v2.83
   ["printing", "Printing"],
   ["paper", "Paper arrangement"],
   ["lamination", "Lamination"],
