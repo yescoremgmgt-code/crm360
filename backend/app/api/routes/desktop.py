@@ -1,5 +1,6 @@
 """v2.72: Windows desktop alerts — linking PCs (logged-in user) and the alerts feed (PC code in X-Desktop-Token)."""
 from fastapi import APIRouter, Header, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from app.api.deps import CurrentUser, DbDep, client_ip
@@ -51,3 +52,23 @@ def desktop_call(order_id: int, payload: CallIn, request: Request, db: DbDep,
     svc.log_call(db, user, order_id, payload.outcome, payload.remarks, ip=client_ip(request))
     db.commit()
     return {"ok": True}
+
+
+# ----------------------------------------------------------------------------- v2.103: the CRM 360 Windows app
+
+@router.get("/desktop/app/version")
+def app_version() -> dict:
+    """Public: the newest CRM360.exe built on this server (the app checks this to update itself)."""
+    v = svc.app_version()
+    return {"version": v, "url": "/api/desktop/app/CRM360.exe" if v else None}
+
+
+@router.get("/desktop/app/CRM360.exe")
+def app_download():
+    from app.services.errors import NotFoundError
+
+    f = svc.app_dir() / "CRM360.exe"
+    if not f.is_file():
+        raise NotFoundError("The Windows app hasn't been built on the server yet.")
+    return FileResponse(f, media_type="application/vnd.microsoft.portable-executable", filename="CRM360.exe",
+                        headers={"Cache-Control": "no-store"})

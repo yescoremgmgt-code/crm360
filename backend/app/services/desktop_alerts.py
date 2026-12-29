@@ -26,6 +26,8 @@ from app.services.errors import ForbiddenError, NotFoundError, ServiceError
 
 IST = ZoneInfo("Asia/Kolkata")
 MAX_DEVICES = 5
+APP_PREFIX = "App · "  # v2.103: devices linked by the CRM 360 Windows app (CRM360.exe) are named "App · <PC name>"
+APP_ON = timedelta(minutes=3)  # the app checks every 15 s; last_seen is saved at most every 2 minutes
 
 
 def _hash(token: str) -> str:
@@ -49,6 +51,10 @@ def link(db: Session, user: User, name: str, *, ip: str | None) -> dict:
     name = (name or "").strip()[:80] or "My PC"
     active = db.scalars(select(DesktopDevice).where(DesktopDevice.user_id == user.id,
                                                     DesktopDevice.revoked_at.is_(None))).all()
+    # v2.103: the Windows app links itself again whenever needed — replace this PC's old link instead of adding one
+    for d in [d for d in active if d.name == name or (name.startswith(APP_PREFIX) and not d.name.startswith(APP_PREFIX))]:
+        d.revoked_at = _now()
+    active = [d for d in active if d.revoked_at is None]
     if len(active) >= MAX_DEVICES:
         raise ServiceError(f"You already have {MAX_DEVICES} PCs linked. Remove one first.")
     token = "ct360d_" + secrets.token_urlsafe(32)
@@ -142,7 +148,103 @@ def alerts(db: Session, user: User) -> dict:
     approvals = [{k: a[k] for k in ("order_id", "order_code", "customer", "designer", "waiting_minutes", "link")}
                  | {"images": len(a["images"])} for a in prod.final_copies_waiting(db, user)]  # v2.94: Lallan Sir
     return {"name": user.full_name, "server_time": now.isoformat(), "office_open": office_open(now),
-            "calls": out_calls, "escalations": out_esc, "approvals": approvals}
+            "calls": out_calls, "escalations": out_esc, "approvals": approvals,
+            # v2.103: the Windows app — only the Boss, Satish Sir and Lallan Sir may quit it
+            "can_quit": base.is_admin(user) or base.has_role(user, "management"),
+            "app_version": app_version()}
+
+
+# ----------------------------------------------------------------------------- v2.103: the Windows app (CRM360.exe)
+
+def app_dir():
+    from pathlib import Path
+
+    return Path(__file__).resolve().parents[3] / "desktop-build"
+
+
+def app_version() -> str | None:
+    try:
+        return (app_dir() / "version.txt").read_text().strip() or None
+    except OSError:
+        return None
+
+
+def ensure_app_built() -> bool:
+    """On the VPS (Linux): if desktop-build/CRM360.exe is missing or older than desktop-app/VERSION, start
+    deploy/vps/build-desktop-app.sh in the background (one at a time). Never blocks or fails the CRM."""
+    import os
+    import subprocess
+    import sys
+
+    try:
+        if not sys.platform.startswith("linux"):
+            return False
+        root = app_dir().parent
+        script = root / "deploy" / "vps" / "build-desktop-app.sh"
+        want = (root / "desktop-app" / "VERSION").read_text().strip()
+        if not script.is_file() or not want:
+            return False
+        if (app_dir() / "CRM360.exe").is_file() and app_version() == want:
+            return False
+        lock = root / "logs" / "desktop-build.lock"
+        lock.parent.mkdir(parents=True, exist_ok=True)
+        if lock.exists() and (datetime.now().timestamp() - lock.stat().st_mtime) < 30 * 60:
+            return False  # a build is running (or ran in the last 30 minutes)
+        lock.write_text(str(os.getpid()))
+        log = open(root / "logs" / "desktop-build.log", "ab")  # noqa: SIM115 — handed to the child
+        subprocess.Popen(["bash", "-c", f'bash "{script}"; rm -f "{lock}"'], cwd=str(root), stdout=log,
+                         stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def app_seen(db: Session, user_ids: list[int]) -> dict[int, datetime]:
+    """Last time each person's Windows app checked in (any PC)."""
+    from sqlalchemy import func
+
+    if not user_ids:
+        return {}
+    rows = db.execute(select(DesktopDevice.user_id, func.max(DesktopDevice.last_seen_at))
+                      .where(DesktopDevice.user_id.in_(user_ids), DesktopDevice.revoked_at.is_(None),
+                             DesktopDevice.name.like(APP_PREFIX + "%"))
+                      .group_by(DesktopDevice.user_id)).all()
+    return {u: t for u, t in rows if t is not None}
+
+
+_OFF_TOLD: dict[int, datetime] = {}
+
+
+def watch_app_off(db: Session) -> int:
+    """Every minute in office hours: a designer present today whose app has been off for 5+ minutes → tell the
+    Boss and management once (again only after the app has come back and gone off again)."""
+    from app.services.designer_assign import designers, present_ids
+    from app.services.notifications import notify
+
+    now = _now()
+    if not office_open(now):
+        return 0
+    here = present_ids(db)
+    people = [u for u in designers(db) if u.id in here]
+    seen = app_seen(db, [u.id for u in people])
+    told = 0
+    boss = [u.id for u in db.scalars(select(User).where(User.is_active.is_(True)))
+            if base.is_admin(u) or base.has_role(u, "management")]
+    for u in people:
+        t = seen.get(u.id)
+        if t is None:  # never used the app — nothing to compare
+            continue
+        if now - t < timedelta(minutes=5):
+            _OFF_TOLD.pop(u.id, None)
+            continue
+        if _OFF_TOLD.get(u.id) == t:
+            continue
+        _OFF_TOLD[u.id] = t
+        notify(db, boss, type="desktop.app_off", title=f"{u.full_name}'s CRM app is off",
+               body=f"Not running since {t.astimezone(IST):%I:%M %p}. New-order pop-ups won't reach them.",
+               link="/admin/boards/designers")
+        told += 1
+    return told
 
 
 def log_call(db: Session, user: User, order_id: int, outcome: str, remarks: str, *, ip: str | None) -> None:

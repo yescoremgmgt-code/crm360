@@ -63,21 +63,27 @@ export function DesktopAlertsCard() {
   return (
     <Card className="p-5">
       <h2 className="mb-1 flex items-center gap-2 text-base font-semibold text-slate-900">
-        <MonitorSmartphone className="h-4 w-4 text-slate-400" aria-hidden /> Desktop alerts (Windows)
+        <MonitorSmartphone className="h-4 w-4 text-slate-400" aria-hidden /> CRM 360 Windows app
       </h2>
       <p className="mb-3 text-sm text-slate-600">
-        A box in the bottom-right corner of your Windows screen with the call timer for new orders (designers) and
-        missed-call alerts (Lallan Sir and the Boss). It stays on top of all programs until the call is logged.
+        The CRM as a Windows program. It starts with Windows and keeps running in the tray when its window is closed.
+        New orders pop up on top of every program, with a sound and the 30-minute call timer, until the call is logged.
+        Missed calls and final copies to approve pop up for Lallan Sir and the Boss.
       </p>
       <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm text-slate-700">
         <li>
-          Download and run the installer on this PC:{" "}
-          <a className="font-medium text-navy-700 underline" href="/desktop/Install-CRM360-Alerts.cmd" download>
-            <Download className="mr-0.5 inline h-3.5 w-3.5" aria-hidden />Install-CRM360-Alerts.cmd
+          Download the app on this PC:{" "}
+          <a className="font-medium text-navy-700 underline" href="/api/desktop/app/CRM360.exe" download>
+            <Download className="mr-0.5 inline h-3.5 w-3.5" aria-hidden />CRM360.exe
           </a>
         </li>
-        <li>Make a link code below and paste it when the program asks (once per PC).</li>
+        <li>Open it. If Windows says &quot;Windows protected your PC&quot;, click <b>More info → Run anyway</b> (once).</li>
+        <li>Log in to the CRM in the app window. That&apos;s all — the app links itself and updates itself.</li>
       </ol>
+      <p className="mb-3 text-xs text-slate-500">
+        It replaces the old PowerShell alert box (removed automatically). Only the Boss, Satish Sir and Lallan Sir can quit it
+        from the tray icon. The link codes below are only for the old box.
+      </p>
       {err && <div className="mb-2"><Alert>{err}</Alert></div>}
       {code ? (
         <div className="mb-3 rounded-lg border border-emerald-300 bg-emerald-50 p-3 text-sm">

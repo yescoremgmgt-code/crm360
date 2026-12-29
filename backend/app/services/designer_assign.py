@@ -207,6 +207,9 @@ def board(db: Session, user: User) -> dict:
     last = last_assigned(db)
     now = datetime.now(timezone.utc)
     nxt = next_free_at(db)
+    from app.services.desktop_alerts import APP_ON, app_seen
+
+    seen = app_seen(db, [u.id for u in people])
     return {
         # v2.72: the Order Pool
         "pool": [{"id": o.id, "order_code": o.order_code, "customer_name": o.customer_name,
@@ -219,6 +222,9 @@ def board(db: Session, user: User) -> dict:
         "can_manage": can_manage(user),
         "waiting_for_designer": waiting,
         "designers": [{"id": u.id, "name": u.full_name, "present": u.id in here, "jobs_today": counts.get(u.id, 0),
+                       # v2.103: the Windows app — running if it checked in within 3 minutes
+                       "app_seen_at": seen[u.id].isoformat() if u.id in seen else None,
+                       "app_on": u.id in seen and now - seen[u.id] < APP_ON,
                        "open_orders": load.get(u.id, 0),
                        "free_at": ((last[u.id] + GAP).isoformat() if u.id in last and now - last[u.id] < GAP else None),
                        "marked_at": marked[u.id].marked_at.isoformat() if u.id in marked else None,

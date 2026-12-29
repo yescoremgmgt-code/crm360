@@ -155,6 +155,10 @@ def _watch_orders_once() -> None:
 
         given = dispatch_waiting(db, _SYSTEM)  # v2.72: the Order Pool, one order per designer per 15 minutes
         db.commit()
+        from app.services.desktop_alerts import watch_app_off
+
+        if watch_app_off(db):  # v2.103: a present designer's Windows app is off
+            db.commit()
         if given:
             logger.info("Order Pool: %s order(s) given to designers", given)
         from app.services.task_series import run_due as run_series

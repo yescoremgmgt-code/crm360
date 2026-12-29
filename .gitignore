@@ -49,3 +49,9 @@ desktop.ini
 .DS_Store
 .vscode/
 .idea/
+
+# --- v2.103: the Windows app (built on the VPS) ---
+desktop-build/
+desktop-app/**/bin/
+desktop-app/**/obj/
+desktop-app/**/embed/

@@ -66,6 +66,10 @@ async def lifespan(_: "FastAPI"):
         asyncio.create_task(reminder_loop()),
         asyncio.create_task(order_watch_loop()),
     ]
+    if settings.environment != "test":
+        from app.services.desktop_alerts import ensure_app_built
+
+        ensure_app_built()  # v2.103: builds CRM360.exe in the background if it is missing or out of date
     yield
     for job in jobs:
         job.cancel()
@@ -76,7 +80,7 @@ async def lifespan(_: "FastAPI"):
 app = FastAPI(
     title="Yes Print CRM 360 API",
     description="Company Management & Task Accountability System",
-    version="2.102.0",
+    version="2.103.0",
     # Interactive API docs only in development.
     docs_url=None if settings.is_production else "/api/docs",
     redoc_url=None,

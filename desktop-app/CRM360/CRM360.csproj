@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    v2.103 (Boss, 29 Dec 2026): the CRM 360 Windows app.
+    .NET Framework 4.8 (already part of Windows 10/11) + WebView2 (the Edge engine, also part of Windows).
+    Built on the VPS by deploy/vps/build-desktop-app.sh (dotnet SDK on Linux, reference assemblies from NuGet).
+    The WebView2 DLLs are embedded (embed/*.dll, copied there by the build script) so the app is ONE .exe.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>9.0</LangVersion>
+    <AssemblyName>CRM360</AssemblyName>
+    <RootNamespace>Crm360</RootNamespace>
+    <Version>1.0.0</Version>
+    <FileVersion>1.0.0.0</FileVersion>
+    <Company>YCE Industries Pvt Ltd</Company>
+    <Product>CRM 360</Product>
+    <Description>Yes Print CRM 360</Description>
+    <Copyright>YCE Industries Pvt Ltd</Copyright>
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
+    <Deterministic>true</Deterministic>
+    <DebugType>none</DebugType>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.2903.40" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Security" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Net.Http" />
+    <Reference Include="System.Management" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- second build pass: the WebView2 DLLs from the first pass, embedded -->
+    <EmbeddedResource Include="embed/*.dll" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

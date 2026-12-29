@@ -13,6 +13,7 @@ interface Board {
   day: string; me_designer: boolean; me_present: boolean; can_manage: boolean; waiting_for_designer: number;
   assigned_now?: number;
   designers: { id: number; name: string; present: boolean; jobs_today: number; marked_at: string | null; first_marked_at?: string | null;
+    app_on?: boolean; app_seen_at?: string | null; // v2.103: the CRM 360 Windows app
     open_orders?: number; free_at?: string | null }[];
   // v2.72: the Order Pool
   pool?: { id: number; order_code: string; customer_name: string; submitted_at: string | null }[];
@@ -98,6 +99,13 @@ export function DesignerAttendance({ mode, onChange }: { mode: "self" | "board";
               <span className="text-xs">· {new Date((d.first_marked_at || d.marked_at) as string).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" })}</span>
             )}
             <span className="text-xs">{d.open_orders ?? 0} open · {d.jobs_today} today</span>
+            {data.can_manage && (d.app_on ? (
+              <span className="rounded-full bg-emerald-100 px-1.5 text-[11px] font-medium text-emerald-800" title="CRM 360 Windows app is running">● app on</span>
+            ) : d.app_seen_at ? (
+              <span className="rounded-full bg-red-100 px-1.5 text-[11px] font-medium text-red-700" title="New-order pop-ups won't reach them">● app off since {hm(d.app_seen_at)}</span>
+            ) : (
+              <span className="rounded-full bg-slate-100 px-1.5 text-[11px] text-slate-500" title="Install it from My Profile">no app</span>
+            ))}
             {d.present && d.free_at && <span className="text-xs text-amber-700">· next order after {hm(d.free_at)}</span>}
             {data.can_manage && (
               <button type="button" disabled={busy === d.id} onClick={() => void mark(!d.present, d.id)}

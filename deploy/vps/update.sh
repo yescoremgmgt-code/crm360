@@ -45,6 +45,9 @@ say "Restarting"
 sudo /usr/bin/systemctl restart coreteam-backend
 sudo /usr/bin/systemctl start coreteam-frontend
 
+# v2.103: the backend builds the Windows app CRM360.exe by itself in the background after it starts
+# (deploy/vps/build-desktop-app.sh, log in logs/desktop-build.log).
+
 WANT=$(python3 -c "import json;print(json.load(open('frontend/package.json'))['version'])")
 VER=""
 for _ in $(seq 1 30); do
