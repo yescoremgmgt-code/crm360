@@ -255,8 +255,7 @@ export function MarketingClient({ id, role }: { id: number; role: Role }) {
           <div className="text-sm text-slate-500">{[c.business, c.city, c.phone].filter(Boolean).join(" · ")}{` · ${handlersText(c.handlers)}`}</div>
         </div>
         <MonthPicker month={month} onChange={setMonth} />
-        <a href={marketingService.reportUrl(id, month)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50"><FileText className="h-4 w-4" />Report</a>
-        <a href={marketingService.reportUrl(id, month, true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50"><Download className="h-4 w-4" />PDF</a>
+        <ClientReportButton id={id} />
         {data.can_edit_client && <Button variant="secondary" onClick={() => setEditClient(true)}><Pencil className="mr-1 h-4 w-4" />Client</Button>}
       </div>
       {error && <div className="mb-3"><Alert>{error}</Alert></div>}
@@ -600,5 +599,65 @@ function CampaignModal({ clientId, month, data, campaign, onClose, onSaved }: {
         <TextAreaField label="Note (optional)" name="cp-note" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000} />
       </div>
     </Modal>
+  );
+}
+
+
+/** v2.101 (Boss, 29 Dec 2026): the client's report for This month / Previous month / custom dates — deliverables,
+ * work done, ads, ad funds received and service payments received. */
+function ClientReportButton({ id }: { id: number }) {
+  const [open, setOpen] = useState(false);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const t = new Date();
+  const presets = [
+    { label: "This month", start: iso(new Date(t.getFullYear(), t.getMonth(), 1)), end: iso(t) },
+    { label: "Previous month", start: iso(new Date(t.getFullYear(), t.getMonth() - 1, 1)), end: iso(new Date(t.getFullYear(), t.getMonth(), 0)) },
+  ];
+  const [start, setStart] = useState(presets[0].start);
+  const [end, setEnd] = useState(presets[0].end);
+  const ok = !!start && !!end && start <= end;
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50">
+        <FileText className="h-4 w-4" />Report
+      </button>
+      {open && (
+        <Modal open title="Client report" onClose={() => setOpen(false)}
+          footer={<>
+            <Button variant="ghost" onClick={() => setOpen(false)}>Close</Button>
+            <a href={ok ? marketingService.reportRangeUrl(id, start, end, true) : undefined} aria-disabled={!ok}
+              className={cx("inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50", !ok && "pointer-events-none opacity-50")}>
+              <Download className="h-4 w-4" />Download PDF</a>
+            <a href={ok ? marketingService.reportRangeUrl(id, start, end) : undefined} target="_blank" rel="noreferrer" aria-disabled={!ok}
+              className={cx("inline-flex items-center gap-1 rounded-lg bg-navy-900 px-3 py-2 text-sm font-medium text-white hover:bg-navy-800", !ok && "pointer-events-none opacity-50")}>
+              <FileText className="h-4 w-4" />Open report</a>
+          </>}>
+          <div className="mb-3 flex flex-wrap gap-2">
+            {presets.map((p) => (
+              <button key={p.label} type="button" onClick={() => { setStart(p.start); setEnd(p.end); }}
+                className={cx("rounded-full border px-3 py-1 text-sm", start === p.start && end === p.end
+                  ? "border-navy-700 bg-navy-700 text-white" : "border-slate-300 text-slate-600 hover:bg-slate-50")}>{p.label}</button>
+            ))}
+            <span className={cx("rounded-full border px-3 py-1 text-sm", presets.some((p) => p.start === start && p.end === end)
+              ? "border-slate-200 text-slate-400" : "border-navy-700 bg-navy-700 text-white")}>Custom dates</span>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <label className="text-sm text-slate-600">From
+              <input type="date" value={start} max={end || undefined} onChange={(e) => setStart(e.target.value)}
+                className="ml-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+            </label>
+            <label className="text-sm text-slate-600">To
+              <input type="date" value={end} min={start || undefined} onChange={(e) => setEnd(e.target.value)}
+                className="ml-1 rounded-lg border border-slate-300 px-2 py-1.5 text-sm" />
+            </label>
+          </div>
+          <p className="mt-3 text-xs text-slate-500">
+            The report shows the deliverables, work done and ads for these dates, the ad funds (balance, received, spent),
+            each ad-fund payment received, and each service payment received (their Digital Marketing bills).
+          </p>
+        </Modal>
+      )}
+    </>
   );
 }

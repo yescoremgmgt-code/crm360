@@ -519,9 +519,87 @@ def _plan_summary(p: MkPlan) -> str:
     return ", ".join(bits) or "Nothing planned"
 
 
+# ----------------------------------------------------------------------------- v2.101: report for any period
+
+def service_payments(db: Session, phone: str | None, start: date, end: date) -> dict:
+    """Payments for our services (the client's Digital Marketing orders / bills), matched by phone, paid in the dates.
+    Rejected payments are left out; pending ones are listed and marked."""
+    from app.models import OrderPayment, SalesOrder
+    from app.services.client_ledger import digits10
+    from app.services.order_payments import MODES
+
+    key = digits10(phone)
+    if len(key) < 10:
+        return {"linked": False, "rows": [], "total": Decimal(0)}
+    tail = func.right(func.regexp_replace(SalesOrder.customer_phone, "[^0-9]", "", "g"), 10)
+    q = (select(OrderPayment, SalesOrder).join(SalesOrder, SalesOrder.id == OrderPayment.order_id)
+         .where(tail == key, SalesOrder.order_type == "digital", SalesOrder.stage != "cancelled",
+                OrderPayment.status != "rejected", OrderPayment.paid_on >= start, OrderPayment.paid_on <= end)
+         .order_by(OrderPayment.paid_on, OrderPayment.id))
+    rows, total = [], Decimal(0)
+    for pay, o in db.execute(q).all():
+        total += pay.amount
+        rows.append({"paid_on": pay.paid_on, "amount": pay.amount, "mode": MODES.get(pay.mode, pay.mode),
+                     "reference": pay.reference, "order_code": o.order_code, "service": o.product,
+                     "verified": pay.status == "verified"})
+    return {"linked": True, "rows": rows, "total": total}
+
+
+def client_period(db: Session, user: User, client_id: int, start: date, end: date) -> dict:
+    """The client's report data for any dates: work done in the dates, deliverables of the months covered (plans
+    added up), campaigns of those months, ad funds for the dates and service payments for the dates."""
+    _require(user)
+    c = _client(db, user, client_id)
+    if end < start:
+        start, end = end, start
+    months: list[date] = []
+    m = month_of(start)
+    while m <= month_of(end) and len(months) < 36:
+        months.append(m)
+        m = date(m.year + (m.month == 12), m.month % 12 + 1, 1)
+    its = list(db.scalars(select(MkItem).options(selectinload(MkItem.done_by))
+                          .where(MkItem.client_id == c.id, MkItem.done_on >= start, MkItem.done_on <= end)
+                          .order_by(MkItem.done_on, MkItem.id)))
+    prog: dict[str, dict] = {}
+    plan = None
+    for m in months:
+        plan = plan_for(db, c.id, m)
+        for p in _progress(plan, [i for i in its if month_of(i.done_on) == m]):
+            x = prog.setdefault(p["kind"], {"kind": p["kind"], "label": p["label"], "planned": None, "done": 0})
+            if p["planned"] is not None:
+                x["planned"] = (x["planned"] or 0) + p["planned"]
+            x["done"] += p["done"]
+    cs = list(db.scalars(select(MkCampaign).options(selectinload(MkCampaign.metrics))
+                         .where(MkCampaign.client_id == c.id, MkCampaign.month.in_(months)).order_by(MkCampaign.month, MkCampaign.id)))
+    from app.services import ad_accounts as ads
+    from app.services import marketing_funds as funds
+
+    fund = None
+    a = funds.account(db, c, create=False)
+    if a is not None:
+        st = ads.statement(db, user, a.id, start=start, end=end, checked=True)
+        per = st["period"]
+        fund = {k: Decimal(per[k]) for k in ("opening", "paid", "spend", "fee", "closing")}
+        fund["payments"] = [e for e in reversed(st["entries"]) if e["kind"] == "payment"]
+    return {"client": client_out(c), "start": start, "end": end, "plan": plan_out(plan), "progress": list(prog.values()),
+            "items": [item_out(i) for i in its], "campaigns": [campaign_out(k) for k in cs],
+            "funds": fund, "service": service_payments(db, c.phone, start, end)}
+
+
+def period_label(start: date, end: date) -> str:
+    import calendar
+
+    if start.day == 1 and end == date(start.year, start.month, calendar.monthrange(start.year, start.month)[1]):
+        return start.strftime("%B %Y")
+    if start.year == end.year:
+        return f"{start:%d %b} – {end:%d %b %Y}"
+    return f"{start:%d %b %Y} – {end:%d %b %Y}"
+
+
 # ----------------------------------------------------------------------------- monthly report PDF
 
-def report_pdf(db: Session, user: User, client_id: int, month: date) -> tuple[bytes, str]:
+def report_pdf(db: Session, user: User, client_id: int, start: date, end: date) -> tuple[bytes, str]:
+    """v2.101: for any dates (This month / Previous month / custom)."""
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_RIGHT
     from reportlab.lib.pagesizes import A4
@@ -533,8 +611,9 @@ def report_pdf(db: Session, user: User, client_id: int, month: date) -> tuple[by
     from app.services.estimates import _fonts, _rs
     from app.services.order_pdf import PRINT_INK, PRINT_LINES, PRINT_MUTED
 
-    data = client_month(db, user, client_id, month)
+    data = client_period(db, user, client_id, start, end)
     c, plan = data["client"], data["plan"]
+    start, end = data["start"], data["end"]
     font, bold = _fonts()
     rupee = "₹" if font.startswith("CT-") else "Rs. "
     prof = db.get(BillingProfile, "yce_network")
@@ -569,9 +648,9 @@ def report_pdf(db: Session, user: User, client_id: int, month: date) -> tuple[by
                 for i, x in enumerate(cells)]
 
     buf = io.BytesIO()
-    title_month = month.strftime("%B %Y")
+    title_month = period_label(start, end)
     doc = SimpleDocTemplate(buf, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm, topMargin=12 * mm,
-                            bottomMargin=14 * mm, title=f"Monthly report — {c['name']} — {title_month}", author=seller)
+                            bottomMargin=14 * mm, title=f"Report — {c['name']} — {title_month}", author=seller)
     W = A4[0] - 28 * mm
     story = []
     lines = [para(seller, size=15, b=True, color=brand)]
@@ -580,7 +659,7 @@ def report_pdf(db: Session, user: User, client_id: int, month: date) -> tuple[by
         contact = " · ".join(x for x in (f"Ph: {prof.phone}" if prof.phone else None, prof.email) if x)
         if contact:
             lines.append(para(contact, size=8.5))
-    head = Table([[lines, para(f"MONTHLY REPORT\n{title_month}", size=13, b=True, color=brand, align=TA_RIGHT)]],
+    head = Table([[lines, para(f"REPORT\n{title_month}", size=13, b=True, color=brand, align=TA_RIGHT)]],
                  colWidths=[W - 60 * mm, 60 * mm])
     head.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 0),
                               ("LINEBELOW", (0, 0), (-1, 0), 1.2, brand), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
@@ -603,7 +682,7 @@ def report_pdf(db: Session, user: User, client_id: int, month: date) -> tuple[by
                      para(p["done"], size=9.5, align=TA_RIGHT),
                      para(status, size=9, color=good if ok else bad, align=TA_RIGHT)])
     if len(rows) == 1:
-        rows.append([para("No deliverables recorded this month.", size=9, color=muted), "", "", ""])
+        rows.append([para("No deliverables recorded in these dates.", size=9, color=muted), "", "", ""])
     story += [table(rows, [W - 90 * mm, 30 * mm, 30 * mm, 30 * mm]), Spacer(1, 2 * mm)]
     if plan and plan["platforms"]:
         story.append(para("Platforms: " + ", ".join(plan["platforms"]), size=8.5, color=muted))
@@ -647,21 +726,20 @@ def report_pdf(db: Session, user: User, client_id: int, month: date) -> tuple[by
                 story.append(table(rows, [W - 105 * mm, 30 * mm, 35 * mm, 40 * mm]))
             story.append(Spacer(1, 3 * mm))
         total_spent = sum((Decimal(k["spent"]) for k in data["campaigns"]), Decimal(0))
-        story.append(para(f"Total ad spend this month: {_rs(total_spent, rupee)}", size=9.5, b=True))
+        story.append(para(f"Total ad spend (campaigns): {_rs(total_spent, rupee)}", size=9.5, b=True))
 
-    # v2.44: ad funds account for the month
-    from app.services import marketing_funds as funds
-
-    fm = funds.month_summary(db, user, client_id, month)
-    if fm:
+    # v2.44 / v2.101: ad funds for the dates, with each amount received from the client
+    fm = data["funds"]
+    if fm and any(fm[k] for k in ("opening", "paid", "spend", "fee", "closing")):
         def bal(v: Decimal) -> str:
             return f"{_rs(v, rupee)} with us" if v > 0 else (f"{_rs(-v, rupee)} due" if v < 0 else f"{rupee}0.00")
 
         story += [Spacer(1, 4 * mm), para("Ad funds", size=11, b=True, color=brand), Spacer(1, 1.5 * mm)]
         rows = [head_row("", "Amount", right=(1,))]
-        for label, v, b in (("Balance at start of month", bal(fm["opening"]), False), ("Received from you", _rs(fm["paid"], rupee), False),
+        for label, v, b in ((f"Balance on {start:%d %b %Y}", bal(fm["opening"]), False),
+                            ("Received from you for ads", _rs(fm["paid"], rupee), False),
                             ("Ad spend", "- " + _rs(fm["spend"], rupee), False), ("Our fee", "- " + _rs(fm["fee"], rupee), False),
-                            ("Closing balance", bal(fm["closing"]), True)):
+                            (f"Balance on {end:%d %b %Y}", bal(fm["closing"]), True)):
             if label == "Our fee" and not fm["fee"]:
                 continue
             rows.append([para(label, size=9.5, b=b),
@@ -669,7 +747,33 @@ def report_pdf(db: Session, user: User, client_id: int, month: date) -> tuple[by
         story.append(table(rows, [W - 60 * mm, 60 * mm]))
         if fm["closing"] < 0:
             story += [Spacer(1, 2 * mm), para("Please top up the ad funds so the ads keep running.", size=9, color=bad)]
+        story += [Spacer(1, 4 * mm), para("Ad funds received from you", size=11, b=True, color=brand), Spacer(1, 1.5 * mm)]
+        rows = [head_row("Date", "Mode", "Reference", "Amount", right=(3,))]
+        for e in fm["payments"]:
+            rows.append([para(date.fromisoformat(e["entry_date"]).strftime("%d %b %Y"), size=9),
+                         para(e["mode_label"] or "", size=9), para(e["reference"] or "", size=8.5),
+                         para(_rs(Decimal(e["amount"]), rupee), size=9, align=TA_RIGHT)])
+        if len(rows) == 1:
+            rows.append([para("Nothing received for ads in these dates.", size=9, color=muted), "", "", ""])
+        else:
+            rows.append([para("Total", size=9.5, b=True), "", "", para(_rs(fm["paid"], rupee), size=9.5, b=True, align=TA_RIGHT)])
+        story.append(table(rows, [30 * mm, 35 * mm, W - 105 * mm, 40 * mm]))
+
+    # v2.101: payments for our services (Digital Marketing orders / bills)
+    sv = data["service"]
+    story += [Spacer(1, 4 * mm), para("Service payments received from you", size=11, b=True, color=brand), Spacer(1, 1.5 * mm)]
+    rows = [head_row("Date", "For", "Mode", "Reference", "Amount", right=(4,))]
+    for r in sv["rows"]:
+        rows.append([para(r["paid_on"].strftime("%d %b %Y"), size=9), para(f"{r['service']} ({r['order_code']})", size=8.5),
+                     para(r["mode"], size=9), para((r["reference"] or "") + ("" if r["verified"] else " · being checked"), size=8.5),
+                     para(_rs(r["amount"], rupee), size=9, align=TA_RIGHT)])
+    if not sv["rows"]:
+        rows.append([para("No service payments in these dates." if sv["linked"] else
+                          "Add the client's phone number to show their service payments.", size=9, color=muted), "", "", "", ""])
+    else:
+        rows.append([para("Total", size=9.5, b=True), "", "", "", para(_rs(sv["total"], rupee), size=9.5, b=True, align=TA_RIGHT)])
+    story.append(table(rows, [26 * mm, W - 128 * mm, 28 * mm, 40 * mm, 34 * mm]))
 
     doc.build(story)
     safe = "".join(ch for ch in c["name"] if ch.isalnum() or ch in " -_").strip() or "client"
-    return buf.getvalue(), f"{safe} - report {month.strftime('%b %Y')}.pdf"
+    return buf.getvalue(), f"{safe} - report {title_month}.pdf"

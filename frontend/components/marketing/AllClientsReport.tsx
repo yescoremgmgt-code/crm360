@@ -10,7 +10,7 @@ import { api, errorMessage } from "@/lib/api";
 
 type Row = {
   client_id: number; client: string; handlers: string[];
-  spend_meta: string; spend_google: string; spend_other: string; spend: string; added: string; fees: string;
+  spend_meta: string; spend_google: string; spend_other: string; spend: string; added: string; fees: string; service: string;
   balance: string | null; low?: boolean; post: number; reel: number; blog: number; shoot: number; seo: number; campaigns: number;
 };
 type Report = { start: string; end: string; rows: Row[]; totals: Omit<Row, "client_id" | "client" | "handlers"> & { clients: number } };
@@ -83,8 +83,8 @@ export function AllClientsReport({ open, onClose }: { open: boolean; onClose: ()
         <>
           {t && (
             <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {[["Ad spend", money(t.spend)], ["Funds added", money(t.added)], ["Posts + reels", String(t.post + t.reel)],
-                ["Clients", String(t.clients)]].map(([k, v]) => (
+              {[["Ad spend", money(t.spend)], ["Ad funds received", money(t.added)], ["Service payments received", money(t.service)],
+                ["Posts + reels", String(t.post + t.reel)]].map(([k, v]) => (
                 <div key={k} className="rounded-lg border border-slate-200 px-3 py-2">
                   <div className="text-xs text-slate-500">{k}</div><div className="text-lg font-semibold text-slate-900">{v}</div>
                 </div>
@@ -92,10 +92,10 @@ export function AllClientsReport({ open, onClose }: { open: boolean; onClose: ()
             </div>
           )}
           <div className="max-h-[55vh] overflow-auto rounded-lg border border-slate-200">
-            <table className="w-full min-w-[900px] text-sm">
+            <table className="w-full min-w-[1000px] text-sm">
               <thead className="sticky top-0 bg-slate-50 text-xs text-slate-600">
                 <tr>
-                  {["Client", "Meta", "Google", "Spend total", "Funds added", "Fees", "Balance now", "Posts", "Reels", "Blogs", "Shoots", "SEO", "Campaigns"]
+                  {["Client", "Meta", "Google", "Spend total", "Ad funds received", "Fees", "Service payments", "Balance now", "Posts", "Reels", "Blogs", "Shoots", "SEO", "Campaigns"]
                     .map((h, i) => <th key={h} className={cx("px-2 py-2 font-medium", i ? "text-right" : "text-left")}>{h}</th>)}
                 </tr>
               </thead>
@@ -111,6 +111,7 @@ export function AllClientsReport({ open, onClose }: { open: boolean; onClose: ()
                     <td className="px-2 text-right font-semibold">{money(r.spend)}</td>
                     <td className="px-2 text-right">{money(r.added)}</td>
                     <td className="px-2 text-right">{money(r.fees)}</td>
+                    <td className="px-2 text-right">{money(r.service)}</td>
                     <td className={cx("px-2 text-right font-semibold", r.balance != null && (Number(r.balance) < 0 || r.low) && "text-red-600")}>{money(r.balance)}</td>
                     {[r.post, r.reel, r.blog, r.shoot, r.seo, r.campaigns].map((n, i) => <td key={i} className="px-2 text-right">{n || "—"}</td>)}
                   </tr>
@@ -123,6 +124,7 @@ export function AllClientsReport({ open, onClose }: { open: boolean; onClose: ()
                     <td className="px-2 text-right">{money(t.spend)}</td>
                     <td className="px-2 text-right">{money(t.added)}</td>
                     <td className="px-2 text-right">{money(t.fees)}</td>
+                    <td className="px-2 text-right">{money(t.service)}</td>
                     <td className="px-2 text-right">{money(t.balance)}</td>
                     {[t.post, t.reel, t.blog, t.shoot, t.seo, t.campaigns].map((n, i) => <td key={i} className="px-2 text-right">{n}</td>)}
                   </tr>
@@ -131,7 +133,7 @@ export function AllClientsReport({ open, onClose }: { open: boolean; onClose: ()
             </table>
           </div>
           <p className="mt-2 text-xs text-slate-500">
-            Spend, funds and fees are for the chosen dates; balance is as of today (red = low or owing). Each carousel slide counts as one post.
+            Spend, funds, fees and service payments (their Digital Marketing bills, matched by phone) are for the chosen dates; balance is as of today (red = low or owing). Each carousel slide counts as one post.
             {Number(t?.spend_other ?? 0) > 0 && <> Other-platform spend: {money(t?.spend_other)}.</>}
           </p>
         </>

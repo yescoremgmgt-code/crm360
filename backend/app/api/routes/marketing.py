@@ -190,8 +190,24 @@ def all_report_file(fmt: str, user: CurrentUser, db: DbDep, start: str = Query(m
 
 @router.get("/marketing/clients/{client_id}/report.pdf")
 def report(client_id: int, user: CurrentUser, db: DbDep, month: str | None = Query(default=None, max_length=10),
+           start: str | None = Query(default=None, max_length=10), end: str | None = Query(default=None, max_length=10),
            download: bool = False):
-    data, name = svc.report_pdf(db, user, client_id, svc.parse_month(month))
+    import calendar
+    from datetime import date as _date
+
+    from app.services.errors import ServiceError
+
+    if start and end:  # v2.101: any dates
+        try:
+            s, e = _date.fromisoformat(start), _date.fromisoformat(end)
+        except ValueError:
+            raise ServiceError("Choose valid dates.") from None
+        if (e - s).days > 731:
+            raise ServiceError("Choose at most 2 years.")
+    else:
+        s = svc.parse_month(month)
+        e = _date(s.year, s.month, calendar.monthrange(s.year, s.month)[1])
+    data, name = svc.report_pdf(db, user, client_id, s, e)
     disp = "attachment" if download else "inline"
     return Response(data, media_type="application/pdf", headers={
         "Content-Disposition": f"{disp}; filename=\"report.pdf\"; filename*=UTF-8''{quote(name)}",

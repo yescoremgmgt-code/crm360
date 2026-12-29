@@ -107,6 +107,9 @@ export const marketingService = {
     api<MkClientJobs>(`/marketing/clients/${id}/jobs/${jobId}/posted`, { method: "POST", body }),
   unpost: (id: number, jobId: number) => api<MkClientJobs>(`/marketing/clients/${id}/jobs/${jobId}/unpost`, { method: "POST" }),
   reportUrl: (id: number, month: string, download = false) => `/api/marketing/clients/${id}/report.pdf${q({ month, download: download || undefined })}`,
+  // v2.101: any dates
+  reportRangeUrl: (id: number, start: string, end: string, download = false) =>
+    `/api/marketing/clients/${id}/report.pdf${q({ start, end, download: download || undefined })}`,
 };
 
 export function thisMonth(): string {

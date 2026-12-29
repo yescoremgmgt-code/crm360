@@ -52,7 +52,7 @@ def build(db: Session, user: User, start: date, end: date) -> dict:
             "client_id": c.id, "client": c.name, "business": c.business,
             "handlers": sorted({h.user.full_name for h in c.handlers if h.user}),
             "spend_meta": ZERO, "spend_google": ZERO, "spend_other": ZERO, "spend": ZERO,
-            "added": ZERO, "fees": ZERO, "balance": None,
+            "added": ZERO, "fees": ZERO, "service": ZERO, "balance": None,  # v2.101: service = our DM bills paid
             **{k: 0 for k in KIND_COLS}, "campaigns": 0,
         }
     if not ids:
@@ -89,6 +89,10 @@ def build(db: Session, user: User, start: date, end: date) -> dict:
             r["balance"] = (r["balance"] or ZERO) + bal
             r["low"] = bool(a.alert_below and bal < a.alert_below) or bal < 0
 
+    # v2.101: payments for our services (Digital Marketing orders), matched by the client's phone
+    for c in clients:
+        rows[c.id]["service"] = mk.service_payments(db, c.phone, start, end)["total"]
+
     # deliverables done in the dates
     q = (select(MkItem.client_id, MkItem.kind, func.count())
          .where(MkItem.client_id.in_(ids), MkItem.done_on >= start, MkItem.done_on <= end)
@@ -113,7 +117,7 @@ def build(db: Session, user: User, start: date, end: date) -> dict:
 
 
 def _totals(rows: list[dict]) -> dict:
-    t = {k: ZERO for k in ("spend_meta", "spend_google", "spend_other", "spend", "added", "fees")}
+    t = {k: ZERO for k in ("spend_meta", "spend_google", "spend_other", "spend", "added", "fees", "service")}
     t.update({k: 0 for k in KIND_COLS + ("campaigns",)})
     bal, has_bal = ZERO, False
     for r in rows:
@@ -134,14 +138,14 @@ def _jsonable(r: dict) -> dict:
 # ----------------------------------------------------------------------------- downloads
 
 HEAD = ["Client", "Handled by", "Ad spend: Meta", "Ad spend: Google", "Ad spend: other", "Ad spend total",
-        "Funds added", "Agency fees", "Balance now", "Posts", "Reels", "Blogs", "Shoots", "SEO work", "Campaigns"]
+        "Ad funds received", "Agency fees", "Service payments received", "Balance now", "Posts", "Reels", "Blogs", "Shoots", "SEO work", "Campaigns"]
 
 
 def _line(r: dict) -> list:
     def n(v):
         return None if v is None else float(Decimal(v))
     return [r.get("client", "TOTAL"), ", ".join(r.get("handlers") or []), n(r["spend_meta"]), n(r["spend_google"]),
-            n(r["spend_other"]), n(r["spend"]), n(r["added"]), n(r["fees"]), n(r["balance"]),
+            n(r["spend_other"]), n(r["spend"]), n(r["added"]), n(r["fees"]), n(r["service"]), n(r["balance"]),
             r["post"], r["reel"], r["blog"], r["shoot"], r["seo"], r["campaigns"]]
 
 
@@ -171,12 +175,12 @@ def excel(db: Session, user: User, start: date, end: date) -> tuple[bytes, str]:
     ws.append(_line(d["totals"] | {"client": f"TOTAL ({d['totals']['clients']} clients)", "handlers": []}))
     for c in ws[ws.max_row]:
         c.font = Font(bold=True)
-    money_cols = range(3, 10)
+    money_cols = range(3, 11)
     for row in ws.iter_rows(min_row=5, max_row=ws.max_row):
         for c in row:
             if c.column in money_cols and c.value is not None:
                 c.number_format = "#,##0.00"
-    widths = [28, 24] + [14] * 7 + [8] * 6
+    widths = [28, 24] + [14] * 8 + [8] * 6
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[get_column_letter(i)].width = w
     ws.freeze_panes = "C5"
@@ -213,14 +217,14 @@ def pdf(db: Session, user: User, start: date, end: date) -> tuple[bytes, str]:
         x = Decimal(v)
         return f"{x:,.0f}" if x == x.to_integral() else f"{x:,.2f}"
 
-    head = ["Client", "Handled by", "Meta", "Google", "Other", "Spend total", "Funds added", "Fees", "Balance now",
+    head = ["Client", "Handled by", "Meta", "Google", "Other", "Spend total", "Ad funds recd.", "Fees", "Service paid", "Balance now",
             "Posts", "Reels", "Blogs", "Shoots", "SEO", "Camp."]
     rows = [[p(h, b=True, color=colors.white, align=TA_RIGHT if i >= 2 else 0) for i, h in enumerate(head)]]
 
     def line(r, total=False):
         bal_red = r.get("balance") is not None and (Decimal(r["balance"]) < 0 or r.get("low"))
         cells = [p(r.get("client"), b=True), p(", ".join(r.get("handlers") or []))]
-        for k in ("spend_meta", "spend_google", "spend_other", "spend", "added", "fees"):
+        for k in ("spend_meta", "spend_google", "spend_other", "spend", "added", "fees", "service"):
             cells.append(p(money(r[k]), align=TA_RIGHT, b=total or k == "spend"))
         cells.append(p(money(r["balance"]), align=TA_RIGHT, b=True, color=colors.HexColor("#b91c1c") if bal_red else colors.black))
         for k in KIND_COLS + ("campaigns",):
@@ -230,7 +234,7 @@ def pdf(db: Session, user: User, start: date, end: date) -> tuple[bytes, str]:
     for r in d["rows"]:
         rows.append(line(r))
     rows.append(line(d["totals"] | {"client": f"TOTAL ({d['totals']['clients']} clients)", "handlers": []}, total=True))
-    widths = [42 * mm, 34 * mm] + [19 * mm] * 7 + [11 * mm] * 6
+    widths = [38 * mm, 30 * mm] + [17 * mm] * 8 + [11 * mm] * 6
     t = Table(rows, colWidths=widths, repeatRows=1)
     t.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, 0), brand), ("VALIGN", (0, 0), (-1, -1), "TOP"),
