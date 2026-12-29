@@ -90,6 +90,20 @@ export async function apiUpload<T>(path: string, form: FormData): Promise<T> {
   return data as T;
 }
 
+/** v2.105: send raw bytes (one piece of a big file) with the CSRF header. */
+export async function apiPutBytes<T>(path: string, body: Blob): Promise<T> {
+  const headers: Record<string, string> = { Accept: "application/json", "Content-Type": "application/octet-stream" };
+  const csrf = readCookie(CSRF_COOKIE);
+  if (csrf) headers["X-CSRF-Token"] = csrf;
+  const res = await fetch(`/api${path}`, { method: "PUT", headers, body, credentials: "same-origin" });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const err = data?.error ?? {};
+    throw new ApiError(res.status, err.code ?? "error", err.message ?? `Upload failed (${res.status}).`, err.field, err.fields);
+  }
+  return data as T;
+}
+
 export function errorMessage(err: unknown): string {
   if (err instanceof ApiError) {
     if (err.fields?.length) {

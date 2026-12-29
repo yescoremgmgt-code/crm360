@@ -23,6 +23,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  const [progress, setProgress] = useState<string | null>(null); // v2.105
 
   const load = useCallback(() => {
     ordersService.plateReady().then((js) => {
@@ -55,28 +56,67 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
     if (missing.length) { setErr("Attach the CDR file for every ticked job."); return; }
     if (!vendorId) { setErr("Choose the plate vendor."); return; }
     if (!printerId) { setErr("Choose the printer."); return; }
-    if (total > 195 * 1024 * 1024) { setErr("Over 200 MB in one send — send fewer jobs at a time."); return; }
+    if (ticked.some((id) => (picked[id] ?? []).some((f) => f.size > 500 * 1024 * 1024))) { setErr("A file is over 500 MB — share it by Drive instead."); return; }
     const v = vendors.find((x) => String(x.id) === vendorId);
     const pr = vendors.find((x) => String(x.id) === printerId);
     if (!window.confirm(`E-mail ${ticked.length} job(s) to ${v?.name} (${v?.email})?\nPrinter: ${pr?.name}`)) return;
-    const form = new FormData();
-    form.append("order_ids", ticked.join(","));
-    form.append("vendor_id", vendorId);
-    form.append("printer_id", printerId);
-    if (note.trim()) form.append("note", note.trim());
-    ticked.forEach((id) => (picked[id] ?? []).forEach((f) => form.append(`cdr_${id}`, f)));
     setBusy(true);
     try {
-      const r = await ordersService.plateSend(form);
-      setDone(`Sent ${r.sent} job(s) to ${r.to} · printer ${r.printer}` + (r.drive_links ? ` · ${r.drive_links} big file(s) shared by Google Drive link` : "") + ".");
+      // v2.105: 1. upload every file in 4 MB pieces (each piece retried up to 4 times), with progress
+      const files: Record<number, string[]> = {};
+      let sent = 0;
+      for (const id of ticked) {
+        for (const f of picked[id] ?? []) {
+          const start = await ordersService.plateUploadStart(f.name, f.size);
+          const step = start.chunk || 4 * 1024 * 1024;
+          let off = 0;
+          while (off < f.size) {
+            const piece = f.slice(off, Math.min(off + step, f.size));
+            let tries = 0;
+            for (;;) {
+              try {
+                const r = await ordersService.plateUploadChunk(start.id, off, piece);
+                off = r.received;
+                break;
+              } catch (e) {
+                if (++tries >= 4) throw e;
+                await new Promise((res) => setTimeout(res, 1500 * tries));
+              }
+            }
+            setProgress(`Uploading ${f.name}: ${Math.round((off / f.size) * 100)}% · ${mb(sent + off)} of ${mb(total)}`);
+          }
+          sent += f.size;
+          (files[id] ??= []).push(start.id);
+        }
+      }
+      // 2. send in the background (big files go to Google Drive), check every 2 seconds
+      setProgress("Sending the e-mail… big files are being put on Google Drive (this can take a minute).");
+      const { job_id } = await ordersService.plateSendUploaded({
+        order_ids: ticked, vendor_id: Number(vendorId), printer_id: Number(printerId), note: note.trim() || null, files,
+      });
+      const began = Date.now();
+      for (;;) {
+        await new Promise((res) => setTimeout(res, 2000));
+        let j;
+        try { j = await ordersService.plateSendJob(job_id); } catch { continue; }
+        if (j.status === "done" && j.result) {
+          const r = j.result;
+          setDone(`Sent ${r.sent} job(s) to ${r.to} · printer ${r.printer}` + (r.drive_links ? ` · ${r.drive_links} big file(s) shared by Google Drive link` : "") + ".");
+          break;
+        }
+        if (j.status === "error") throw new Error(j.message || "Sending failed.");
+        if (Date.now() - began > 20 * 60 * 1000) throw new Error("Still sending after 20 minutes — check the order timeline before trying again.");
+      }
       setTicked([]);
       setPicked({});
       setNote("");
       load();
     } catch (e) {
-      setErr(errorMessage(e));
+      setErr(e instanceof TypeError ? "The connection dropped while uploading — press Send again (nothing was sent)."
+        : e instanceof Error && !(e as { status?: number }).status && e.message ? e.message : errorMessage(e));
     } finally {
       setBusy(false);
+      setProgress(null);
     }
   }
 
@@ -85,6 +125,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
       <PageHeader title="Ready to send plate" subtitle="Final copies approved by Lallan Sir. Tick the jobs, attach their CDR files, choose the plate vendor and the printer, and send." />
       {err && <div className="mb-3"><Alert>{err}</Alert></div>}
       {done && <div className="mb-3"><Alert tone="green">{done}</Alert></div>}
+      {progress && <div className="mb-3"><Alert tone="amber">{progress}</Alert></div>}
       {!jobs ? <Spinner /> : jobs.length === 0 ? (
         <Card className="p-6 text-center text-sm text-slate-500">No jobs waiting. Approved final copies appear here.</Card>
       ) : (
@@ -154,7 +195,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
             <p className="flex items-start gap-1.5 text-xs text-slate-500">
               <Mail className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               Sent from the company Gmail. Files that don&apos;t fit Gmail&apos;s 25 MB limit go to the company Google Drive and
-              the e-mail carries their link. CDR files are not saved in the CRM. Up to 200 MB per send.
+              the e-mail carries their link. CDR files are not saved in the CRM. Big files upload in pieces with a progress bar; up to 500 MB per file.
             </p>
             <Button loading={busy} onClick={() => void send()} disabled={!ticked.length}>
               <Send className="mr-1 h-4 w-4" aria-hidden /> Send to plate vendor

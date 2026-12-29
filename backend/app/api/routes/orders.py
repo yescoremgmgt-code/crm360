@@ -1165,6 +1165,54 @@ async def plate_send_jobs(request: Request, user: CurrentUser, db: DbDep) -> dic
     return out
 
 
+# v2.105: big CDR files — upload in pieces, then send in the background
+class PlateUploadIn(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    size: int = Field(gt=0)
+
+
+class PlateSendIn(BaseModel):
+    order_ids: list[int] = Field(min_length=1, max_length=50)
+    vendor_id: int
+    printer_id: int
+    note: str | None = Field(default=None, max_length=2000)
+    files: dict[int, list[str]] = Field(default_factory=dict)
+
+
+@router.post("/plate/uploads")
+def plate_upload_start(payload: PlateUploadIn, user: CurrentUser) -> dict:
+    from app.services import plate_send
+
+    return plate_send.upload_start(user, payload.name, payload.size)
+
+
+@router.put("/plate/uploads/{upload_id}")
+async def plate_upload_chunk(upload_id: str, offset: int, request: Request, user: CurrentUser) -> dict:
+    from app.services import plate_send
+    from app.services.errors import ServiceError as _SE
+
+    data = await request.body()
+    if not data or len(data) > 8 * 1024 * 1024:
+        raise _SE("Send the file in pieces of up to 8 MB.")
+    return plate_send.upload_chunk(user, upload_id, offset, data)
+
+
+@router.post("/plate/send-uploaded")
+def plate_send_uploaded(payload: PlateSendIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    from app.services import plate_send
+
+    return plate_send.send_uploaded(db, user, order_ids=payload.order_ids, vendor_id=payload.vendor_id,
+                                    printer_id=payload.printer_id, note=payload.note, files=payload.files,
+                                    ip=client_ip(request))
+
+
+@router.get("/plate/send-jobs/{job_id}")
+def plate_send_job(job_id: str, user: CurrentUser) -> dict:
+    from app.services import plate_send
+
+    return plate_send.job_status(user, job_id)
+
+
 @router.post("/orders/{order_id}/plate-send-back", response_model=OrderOut)
 def plate_send_back(order_id: int, payload: ReasonIn, request: Request, user: CurrentUser, db: DbDep):
     """v2.66: back to the salesperson's sales review, with the reason."""

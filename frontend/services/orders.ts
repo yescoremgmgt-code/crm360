@@ -1,4 +1,4 @@
-import { api, apiUpload } from "@/lib/api";
+import { api, apiPutBytes, apiUpload } from "@/lib/api";
 import type { UserBrief } from "@/types";
 
 export type OrderPriority = "normal" | "high" | "urgent";
@@ -549,6 +549,12 @@ export const ordersService = {
     return apiUpload<Order>(`/orders/${id}/final-copy`, form);
   },
   plateReady: () => api<PlateReadyJob[]>("/plate/ready"),
+  // v2.105: big CDR files — pieces, then a background send
+  plateUploadStart: (name: string, size: number) => api<{ id: string; chunk: number }>("/plate/uploads", { method: "POST", body: { name, size } }),
+  plateUploadChunk: (id: string, offset: number, piece: Blob) => apiPutBytes<{ received: number }>(`/plate/uploads/${id}?offset=${offset}`, piece),
+  plateSendUploaded: (body: { order_ids: number[]; vendor_id: number; printer_id: number; note?: string | null; files: Record<number, string[]> }) =>
+    api<{ job_id: string }>("/plate/send-uploaded", { method: "POST", body }),
+  plateSendJob: (id: string) => api<{ status: "running" | "done" | "error"; message?: string; result?: { sent: number; to: string; printer: string; attached: number; drive_links: number } }>(`/plate/send-jobs/${id}`),
   plateSend: (form: FormData) => apiUpload<{ sent: number; to: string; printer: string; attached: number; drive_links: number }>("/plate/send", form),
   upload: (id: number, file: File, category: string) => {
     const form = new FormData();
