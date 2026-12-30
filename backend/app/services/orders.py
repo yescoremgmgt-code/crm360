@@ -52,6 +52,9 @@ WORK_ROLES: dict[str, str] = {
     "graphic_designer": "Digital Designer",  # v2.52: renamed from "Graphic Designer"
     # not Sales Orders: sees the order Analytics page (v2.83, Boss 21 Dec 2026: Lalan Sir)
     "analytics": "Sees order Analytics",
+    # not Sales Orders: lead reports (v2.106)
+    "ad_sets_manager": "Creates and edits ad sets",
+    "lead_quality": "Daily lead quality report",
 }
 
 VENDOR_SERVICES: dict[str, str] = {

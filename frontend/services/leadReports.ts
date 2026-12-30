@@ -9,6 +9,9 @@ export interface LeadConfig {
   can_view: boolean;
   is_boss: boolean;
   is_reporter: boolean;
+  is_ad_manager?: boolean; // v2.106
+  is_quality?: boolean; // v2.106
+  quality_due_time?: string; // v2.106
   due_time: string;
   enabled: boolean;
   today: string;
@@ -33,6 +36,10 @@ export interface LeadRow {
   spend: Num;
   cpl?: Num;
   note: string | null;
+  ad_set_id?: number | null; // v2.106
+  budget?: Num;
+  ad_set_name?: string | null;
+  reel_links?: string[];
 }
 
 export type LeadStatus = "submitted" | "late" | "missing" | "pending" | "past" | "none";
@@ -130,6 +137,67 @@ export interface LeadOverview {
   reporters: string[];
   can_edit: boolean;
 }
+
+/** v2.106: an ad set, created once. */
+export type AdSetStatus = "running" | "paused" | "stopped";
+export interface AdSet {
+  id: number; name: string; business: string; business_label: string; platform: string; platform_label: string;
+  daily_budget: Num; targeting: string | null; reel_links: string[]; status: AdSetStatus; status_label: string;
+  created_at: string; updated_at: string;
+}
+export interface AdSetIn {
+  name: string; business: string; platform: string; daily_budget: number; targeting: string | null;
+  reel_links: string[]; status: AdSetStatus;
+}
+export interface AdSetChange { at: string; by: string | null; action: "created" | "changed"; changes: { field: string; from: unknown; to: unknown }[] }
+export type QualityKey = "excellent" | "good" | "average" | "below_average" | "bad";
+export const QUALITY_TONE: Record<QualityKey, "green" | "navy" | "slate" | "amber" | "red"> = {
+  excellent: "green", good: "navy", average: "slate", below_average: "amber", bad: "red",
+};
+export const QUALITY_ORDER: QualityKey[] = ["excellent", "good", "average", "below_average", "bad"];
+export interface AdSetDay {
+  report_date: string; spend: Num; leads: number | null; budget: Num; cpl: Num;
+  quality: QualityKey | null; quality_label: string | null; analysed: number | null; observation: string | null;
+}
+export interface AdSetPerf extends AdSet {
+  spend: Num; leads: number; cpl: Num; days_run: number; days_over_budget: number; analysed: number;
+  quality_counts: Record<QualityKey, number>; quality_score: number | null; quality_label: string | null; rated_days: number;
+  latest_observation: { report_date: string; text: string } | null; days: AdSetDay[];
+}
+export interface AdSetReport { start: string; end: string; ad_sets: AdSetPerf[]; totals: Totals; quality: Record<QualityKey, string> }
+export interface QualityLine extends AdSet {
+  leads: number | null; spend: Num; analysed: number | null; quality: QualityKey | null; quality_label: string | null; observation: string | null;
+}
+export interface QualityDay {
+  report_date: string; period_label: string; status: LeadStatus; status_label: string; due_at: string; due_time: string;
+  can_edit: boolean; exists: boolean; lead_report_in: boolean; lines: QualityLine[]; quality_options: Record<QualityKey, string>;
+  submitted_by: string | null; submitted_at: string | null; updated_by: string | null; updated_at: string | null;
+  people: string[]; show_money: boolean;
+}
+export interface QualityHistoryDay {
+  report_date: string; period_label: string; status: LeadStatus; status_label: string; ad_sets: number; analysed: number;
+  counts: Record<QualityKey, number>; submitted_by: string | null; submitted_at: string | null;
+}
+export interface QualityHistory {
+  start: string; end: string; days: QualityHistoryDay[]; due_time: string; quality: Record<QualityKey, string>;
+  latest_complete: string; people: string[]; can_fill: boolean;
+}
+export interface QualityRowIn { ad_set_id: number; analysed: number | null; quality: QualityKey | null; observation: string | null }
+export interface QualitySettings { due_time: string; enabled: boolean; people: string[] }
+
+export const adSetsService = {
+  list: () => api<AdSet[]>("/lead-reports/ad-sets"),
+  create: (body: AdSetIn) => api<AdSet>("/lead-reports/ad-sets", { method: "POST", body }),
+  update: (id: number, body: AdSetIn) => api<AdSet>(`/lead-reports/ad-sets/${id}`, { method: "PUT", body }),
+  changes: (id: number) => api<AdSetChange[]>(`/lead-reports/ad-sets/${id}/changes`),
+  report: (start: string, end: string) => api<AdSetReport>(`/lead-reports/ad-sets/report?start=${start}&end=${end}`),
+  qualityHistory: (start: string, end: string) => api<QualityHistory>(`/lead-quality/history?start=${start}&end=${end}`),
+  quality: (day: string) => api<QualityDay>(`/lead-quality/${day}`),
+  saveQuality: (day: string, rows: QualityRowIn[]) => api<QualityDay>(`/lead-quality/${day}`, { method: "PUT", body: { rows } }),
+  qualitySettings: () => api<QualitySettings>("/settings/lead-quality"),
+  saveQualitySettings: (body: { due_time?: string; enabled?: boolean }) =>
+    api<QualitySettings>("/settings/lead-quality", { method: "PUT", body }),
+};
 
 export const leadReportsService = {
   config: () => api<LeadConfig>("/lead-reports/config"),

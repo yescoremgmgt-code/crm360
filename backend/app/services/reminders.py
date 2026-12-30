@@ -134,6 +134,10 @@ def _watch_orders_once() -> None:
 
         lead = watch_leads(db)
         db.commit()
+        from app.services.lead_adsets import watch as watch_quality
+
+        watch_quality(db)  # v2.106
+        db.commit()
         from app.services.designer_assign import route_payment_waiting
         from app.services.dm_services import sweep as sweep_dm
 

@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field
 
 from app.api.deps import AdminUser, CurrentUser, DbDep, client_ip
+from app.services import lead_adsets as ads
 from app.services import lead_reports as svc
 from app.services.errors import NotFoundError
 
@@ -18,6 +19,7 @@ class RowIn(BaseModel):
     leads: int = Field(ge=0, le=1_000_000)
     spend: float = Field(ge=0, le=100_000_000)
     note: str | None = Field(default=None, max_length=200)
+    ad_set_id: int | None = None  # v2.106
 
 
 class FundIn(BaseModel):
@@ -56,12 +58,14 @@ def config(user: CurrentUser, db: DbDep) -> dict:
     cfg = svc.get_config(db)
     return {
         "can_view": svc.can_view(user), "is_boss": svc.is_boss(user), "is_reporter": svc.is_reporter(user),
+        "is_ad_manager": svc.is_ad_manager(user), "is_quality": ads.is_quality(user),  # v2.106
+        "quality_due_time": ads.q_config(db)["due_time"],
         "due_time": cfg["due_time"], "cutoff_time": cfg["cutoff_time"], "enabled": cfg["enabled"], "today": svc.today(),
         "latest_complete": svc.latest_complete(db),
         "tracking_start": cfg["tracking_start"],
         "businesses": [{"key": k, "label": v} for k, v in svc.BUSINESSES.items()],
         "platforms": [{"key": k, "label": v} for k, v in svc.PLATFORMS.items()],
-        "reporters": [u.full_name for u in svc.reporters(db)] if svc.can_view(user) else [],
+        "reporters": [u.full_name for u in svc.reporters(db)] if ads.can_see_quality(user) else [],
     }
 
 
@@ -152,6 +156,97 @@ def import_commit(payload: ImportIn, request: Request, user: CurrentUser, db: Db
                             ip=client_ip(request))
     db.commit()
     return out
+
+
+# ----------------------------------------------------------------------------- v2.106: ad sets and lead quality
+
+class AdSetIn(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    business: str = Field(pattern="^(yes_print|yce_network|yes_to_pharma|other)$")
+    platform: str = Field(pattern="^(meta|google)$")
+    daily_budget: float = Field(ge=0, le=10_000_000)
+    targeting: str | None = Field(default=None, max_length=5000)
+    reel_links: list[str] = Field(default_factory=list, max_length=20)
+    status: str = Field(default="running", pattern="^(running|paused|stopped)$")
+
+
+class QualityRowIn(BaseModel):
+    ad_set_id: int
+    analysed: int | None = Field(default=None, ge=0, le=100_000)
+    quality: str | None = Field(default=None, pattern="^(excellent|good|average|below_average|bad)$")
+    observation: str | None = Field(default=None, max_length=3000)
+
+
+class QualityIn(BaseModel):
+    rows: list[QualityRowIn] = Field(min_length=1, max_length=200)
+
+
+class QualitySettingsIn(BaseModel):
+    due_time: str | None = Field(default=None, pattern=r"^\d{1,2}:\d{2}$")
+    enabled: bool | None = None
+
+
+@router.get("/lead-reports/ad-sets")
+def ad_sets(user: CurrentUser, db: DbDep) -> list[dict]:
+    return ads.list_ad_sets(db, user)
+
+
+@router.post("/lead-reports/ad-sets")
+def create_ad_set(payload: AdSetIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    a = ads.create_ad_set(db, user, payload.model_dump(), ip=client_ip(request))
+    db.commit()
+    return ads.ad_set_out(a)
+
+
+@router.get("/lead-reports/ad-sets/report")
+def ad_set_report(user: CurrentUser, db: DbDep, start: date | None = None, end: date | None = None) -> dict:
+    end = end or svc.latest_complete(db)
+    start = start or end - timedelta(days=29)
+    return ads.ad_set_report(db, user, start, end)
+
+
+@router.put("/lead-reports/ad-sets/{ad_set_id}")
+def update_ad_set(ad_set_id: int, payload: AdSetIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    a = ads.update_ad_set(db, user, ad_set_id, payload.model_dump(), ip=client_ip(request))
+    db.commit()
+    return ads.ad_set_out(a)
+
+
+@router.get("/lead-reports/ad-sets/{ad_set_id}/changes")
+def ad_set_changes(ad_set_id: int, user: CurrentUser, db: DbDep) -> list[dict]:
+    return ads.ad_set_changes(db, user, ad_set_id)
+
+
+@router.get("/lead-quality/history")
+def quality_history(user: CurrentUser, db: DbDep, start: date | None = None, end: date | None = None) -> dict:
+    end = end or svc.latest_complete(db)
+    start = start or end - timedelta(days=29)
+    return ads.q_history(db, user, start, end)
+
+
+@router.get("/lead-quality/{report_date}")
+def quality_day(report_date: date, user: CurrentUser, db: DbDep) -> dict:
+    return ads.q_detail(db, user, report_date)
+
+
+@router.put("/lead-quality/{report_date}")
+def save_quality(report_date: date, payload: QualityIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    ads.q_save(db, user, report_date, [r.model_dump() for r in payload.rows], ip=client_ip(request))
+    db.commit()
+    return ads.q_detail(db, user, report_date)
+
+
+@router.get("/settings/lead-quality")
+def get_quality_settings(_: AdminUser, db: DbDep) -> dict:
+    c = ads.q_config(db)
+    return {"due_time": c["due_time"], "enabled": c["enabled"], "people": [u.full_name for u in ads.quality_people(db)]}
+
+
+@router.put("/settings/lead-quality")
+def put_quality_settings(payload: QualitySettingsIn, request: Request, admin: AdminUser, db: DbDep) -> dict:
+    ads.q_set_config(db, admin, due_time=payload.due_time, enabled=payload.enabled, ip=client_ip(request))
+    db.commit()
+    return get_quality_settings(admin, db)
 
 
 @router.get("/lead-reports/{report_date}")

@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 
 import { AppearanceCard } from "@/components/AppearanceCard";
 import { AssignPermissionsCard } from "@/components/AssignPermissionsCard";
+import { LeadQualitySettingsCard } from "@/components/LeadQualitySettingsCard";
 import { LeadReportSettingsCard } from "@/components/LeadReportSettingsCard";
 import { BillingSettingsCard } from "@/components/bills/BillingSettingsCard";
 import { VoiceTasksCard } from "@/components/VoiceTasksCard";
@@ -62,6 +63,7 @@ export default function SettingsPage() {
           <AssignPermissionsCard />
           <VoiceTasksCard />
           <LeadReportSettingsCard />
+          <LeadQualitySettingsCard />
           <ClaudeCard />
           <OrderWarningsCard />
           <OrderTargetsCard />

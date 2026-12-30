@@ -3,6 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import BigInteger, Date, DateTime, ForeignKey, Integer, Numeric, SmallInteger, String, Text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, pk, updated_at_col
@@ -46,8 +47,61 @@ class LeadReportRow(Base):
     leads: Mapped[int] = mapped_column(Integer, nullable=False)
     spend: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     note: Mapped[str | None] = mapped_column(String(200))
+    # v2.106: a row for one ad set (business / platform copied from it) and its daily budget on that day
+    ad_set_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("lead_ad_sets.id", ondelete="RESTRICT"))
+    budget: Mapped[Decimal | None] = mapped_column(Numeric(12, 2))
 
     report: Mapped[LeadReport] = relationship(back_populates="rows")
+    ad_set: Mapped["LeadAdSet | None"] = relationship()
+
+
+class LeadAdSet(Base):
+    """v2.106: an ad set, created once (name, business, platform, daily budget, targeting, reel links)."""
+    __tablename__ = "lead_ad_sets"
+
+    id: Mapped[int] = pk()
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    business: Mapped[str] = mapped_column(String(20), nullable=False)
+    platform: Mapped[str] = mapped_column(String(10), nullable=False)
+    daily_budget: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    targeting: Mapped[str | None] = mapped_column(Text)
+    reel_links: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(10), nullable=False, default="running")
+    created_by_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = updated_at_col()
+
+
+class LeadQualityReport(Base):
+    """v2.106: the daily lead quality report (Satish Sir) for one lead report window."""
+    __tablename__ = "lead_quality_reports"
+
+    id: Mapped[int] = pk()
+    report_date: Mapped[date] = mapped_column(Date, nullable=False, unique=True)
+    submitted_by_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
+    submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    updated_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    updated_at: Mapped[datetime] = updated_at_col()
+
+    submitted_by: Mapped[User] = relationship(foreign_keys=[submitted_by_id])
+    updated_by: Mapped[User | None] = relationship(foreign_keys=[updated_by_id])
+    rows: Mapped[list["LeadQualityRow"]] = relationship(
+        back_populates="report", cascade="all, delete-orphan", order_by="LeadQualityRow.id")
+
+
+class LeadQualityRow(Base):
+    __tablename__ = "lead_quality_rows"
+
+    id: Mapped[int] = pk()
+    report_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("lead_quality_reports.id", ondelete="CASCADE"), nullable=False)
+    ad_set_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("lead_ad_sets.id", ondelete="RESTRICT"), nullable=False)
+    analysed: Mapped[int] = mapped_column(Integer, nullable=False)
+    quality: Mapped[str] = mapped_column(String(15), nullable=False)
+    observation: Mapped[str | None] = mapped_column(Text)
+
+    report: Mapped[LeadQualityReport] = relationship(back_populates="rows")
+    ad_set: Mapped[LeadAdSet] = relationship()
 
 
 class LeadReportFund(Base):

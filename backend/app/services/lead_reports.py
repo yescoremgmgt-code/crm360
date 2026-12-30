@@ -24,7 +24,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.config import get_settings
-from app.models import AppSetting, LeadReport, LeadReportFund, LeadReportRow, User
+from app.models import AppSetting, LeadAdSet, LeadReport, LeadReportFund, LeadReportRow, User
 from app.models.enums import UserRole
 from app.services.activity import log_activity
 from app.services.errors import ForbiddenError, NotFoundError, ServiceError
@@ -59,8 +59,13 @@ def is_reporter(u: User) -> bool:
     return u.is_active and ROLE in (u.work_roles or [])
 
 
+def is_ad_manager(u: User) -> bool:
+    """v2.106: creates and edits ad sets (Hitesh)."""
+    return u.is_active and "ad_sets_manager" in (u.work_roles or [])
+
+
 def can_view(u: User) -> bool:
-    return is_boss(u) or is_reporter(u)
+    return is_boss(u) or is_reporter(u) or is_ad_manager(u)
 
 
 def _require_view(u: User) -> None:
@@ -255,6 +260,8 @@ def fund_pairs(db: Session, before: date) -> list[dict]:
 def _share(rep: LeadReport, f: LeadReportFund) -> None:
     """Put the funds used of a Business + Platform into that report's rows as spend, shared by leads."""
     rows = [r for r in rep.rows if r.business == f.business and r.platform == f.platform]
+    if any(r.ad_set_id for r in rows):
+        return  # v2.106: ad set rows carry the spend typed from Ads Manager; funds used stays in the funds table
     used = _money(f.used or 0)
     if not rows:
         if used == 0:
@@ -370,7 +377,8 @@ def funds_xlsx(db: Session, user: User, start: date, end: date) -> bytes:
 def _load(db: Session, report_date: date) -> LeadReport | None:
     return db.scalar(
         select(LeadReport).where(LeadReport.report_date == report_date)
-        .options(selectinload(LeadReport.rows), selectinload(LeadReport.submitted_by), selectinload(LeadReport.updated_by))
+        .options(selectinload(LeadReport.rows).selectinload(LeadReportRow.ad_set), selectinload(LeadReport.submitted_by),
+                 selectinload(LeadReport.updated_by))
     )
 
 
@@ -406,7 +414,10 @@ def detail(db: Session, user: User, report_date: date) -> dict:
         out.update({
             "rows": [{"id": r.id, "business": r.business, "business_label": BUSINESSES[r.business],
                       "platform": r.platform, "platform_label": PLATFORMS[r.platform], "leads": r.leads,
-                      "spend": _money(r.spend), "cpl": cpl(Decimal(r.spend), r.leads), "note": r.note} for r in rep.rows],
+                      "spend": _money(r.spend), "cpl": cpl(Decimal(r.spend), r.leads), "note": r.note,
+                      "ad_set_id": r.ad_set_id, "budget": _money(r.budget) if r.budget is not None else None,
+                      "ad_set_name": r.ad_set.name if r.ad_set else None,
+                      "reel_links": list(r.ad_set.reel_links or []) if r.ad_set else []} for r in rep.rows],
             "totals": totals(rep.rows),
             "by_platform": _group(rep.rows, "platform", PLATFORMS),
             "by_business": _group(rep.rows, "business", BUSINESSES),
@@ -492,7 +503,9 @@ def overview(db: Session, user: User) -> dict:
 # ----------------------------------------------------------------------------- write
 
 def _describe_rows(rows) -> list[str]:
-    return [f"{BUSINESSES[r['business']]} · {PLATFORMS[r['platform']]}: {r['leads']} leads, ₹{r['spend']}"
+    return [f"{BUSINESSES[r['business']]} · {PLATFORMS[r['platform']]}"
+            + (f" · {r['ad_set_name']}" if r.get("ad_set_name") else "")
+            + f": {r['leads']} leads, ₹{r['spend']}"
             + (f" ({r['note']})" if r.get("note") else "") for r in rows]
 
 
@@ -514,7 +527,17 @@ def save(db: Session, user: User, report_date: date, rows: list[dict], remarks: 
     if len(rows) > MAX_ROWS:
         raise ServiceError(f"At most {MAX_ROWS} rows.", field="rows")
     clean = []
+    seen_sets: set[int] = set()
     for i, r in enumerate(rows, start=1):
+        aset = None
+        if r.get("ad_set_id"):  # v2.106: business / platform / budget come from the ad set
+            aset = db.get(LeadAdSet, int(r["ad_set_id"]))
+            if aset is None:
+                raise ServiceError(f"Row {i}: that ad set no longer exists.", field="rows")
+            if aset.id in seen_sets:
+                raise ServiceError(f"{aset.name} is entered twice.", field="rows")
+            seen_sets.add(aset.id)
+            r = {**r, "business": aset.business, "platform": aset.platform}
         if r.get("business") not in BUSINESSES:
             raise ServiceError(f"Row {i}: choose the business.", field="rows")
         if r.get("platform") not in PLATFORMS:
@@ -531,7 +554,13 @@ def save(db: Session, user: User, report_date: date, rows: list[dict], remarks: 
         note = (r.get("note") or "").strip()[:200] or None
         if note == NO_LEADS_NOTE:
             continue  # made by the CRM from the funds; it is made again below
-        clean.append({"business": r["business"], "platform": r["platform"], "leads": leads, "spend": spend, "note": note})
+        row = {"business": r["business"], "platform": r["platform"], "leads": leads, "spend": spend, "note": note}
+        if aset is not None:
+            old = next((x for x in (rep.rows if rep else []) if x.ad_set_id == aset.id), None)
+            # the budget of that day: kept from the first save, so a later budget change doesn't rewrite old days
+            row.update(ad_set_id=aset.id, budget=_money(old.budget) if old is not None and old.budget is not None
+                       else _money(aset.daily_budget), ad_set_name=aset.name)
+        clean.append(row)
     remarks = (remarks or "").strip()[:2000] or None
     # v2.56: ad funds per Business + Platform (Meta / Google)
     fclean: dict[tuple[str, str], dict] = {}
@@ -572,12 +601,13 @@ def save(db: Session, user: User, report_date: date, rows: list[dict], remarks: 
         old_desc, old_tot, old_remarks = [], None, None
     else:
         old_desc = _describe_rows([{"business": x.business, "platform": x.platform, "leads": x.leads,
-                                    "spend": _money(x.spend), "note": x.note} for x in rep.rows])
+                                    "spend": _money(x.spend), "note": x.note,
+                                    "ad_set_name": x.ad_set.name if x.ad_set_id and x.ad_set else None} for x in rep.rows])
         old_tot, old_remarks = totals(rep.rows), rep.remarks
         rep.rows.clear()
         rep.updated_by_id = user.id
     for pos, r in enumerate(clean):
-        rep.rows.append(LeadReportRow(position=pos, **r))
+        rep.rows.append(LeadReportRow(position=pos, **{k: v for k, v in r.items() if k != "ad_set_name"}))
     rep.remarks = remarks
     # v2.56: funds — replace this report's entries, then work out funds used (and spend) for each pair from here on
     old_funds = {(f.business, f.platform): (f.available, f.added, f.opening) for f in rep.funds}
@@ -733,7 +763,8 @@ def to_xlsx(db: Session, user: User, start: date, end: date) -> bytes:
     h = history(db, user, start, end)
     reps = db.scalars(
         select(LeadReport).where(LeadReport.report_date >= start, LeadReport.report_date <= end)
-        .options(selectinload(LeadReport.rows), selectinload(LeadReport.submitted_by)).order_by(LeadReport.report_date.desc())
+        .options(selectinload(LeadReport.rows).selectinload(LeadReportRow.ad_set), selectinload(LeadReport.submitted_by))
+        .order_by(LeadReport.report_date.desc())
     ).all()
     wb = Workbook()
     fill = PatternFill("solid", fgColor="12203B")
@@ -762,10 +793,12 @@ def to_xlsx(db: Session, user: User, start: date, end: date) -> bytes:
            for d in h["days"]],
           [12, 30, 18, 8, 12, 14, 10, 11, 10, 11, 12, 11, 12, 13, 12, 18, 18])
     rows_ws = wb.create_sheet("All rows")
-    sheet(rows_ws, ["From date", "Period", "Business", "Platform", "Leads", "Spent (₹)", "Cost per lead (₹)", "Campaign / note", "Report remarks"],
-          [[r.report_date.isoformat(), period_label(db, r.report_date), BUSINESSES[x.business], PLATFORMS[x.platform], x.leads, num(x.spend),
+    sheet(rows_ws, ["From date", "Period", "Business", "Platform", "Ad set", "Daily budget (₹)", "Leads", "Spent (₹)",
+                    "Cost per lead (₹)", "Campaign / note", "Report remarks"],
+          [[r.report_date.isoformat(), period_label(db, r.report_date), BUSINESSES[x.business], PLATFORMS[x.platform],
+            x.ad_set.name if x.ad_set else None, num(x.budget), x.leads, num(x.spend),
             num(cpl(Decimal(x.spend), x.leads)), x.note, r.remarks] for r in reps for x in r.rows],
-          [12, 30, 16, 10, 8, 12, 14, 30, 40])
+          [12, 30, 16, 10, 28, 14, 8, 12, 14, 30, 40])
     sum_ws = wb.create_sheet("Summary")
     sum_ws.append([f"Lead report {start:%d %b %Y} – {end:%d %b %Y} (each day = {get_config(db)['cutoff_time']} to {get_config(db)['cutoff_time']} next day)"])
     sum_ws["A1"].font = Font(bold=True, size=13)

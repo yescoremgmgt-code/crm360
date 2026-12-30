@@ -40,7 +40,7 @@ from app.models.drive_vault import DriveFile, DriveFolder, DriveUpload, VaultAcc
 from app.models.estimates import Estimate, EstimateItem
 from app.models.integration import AppSetting, OAuthClient, OAuthCode, OAuthToken
 from app.models.billing import BillEditRequest, BillingProfile, Invoice, InvoiceItem, InvoiceVersion
-from app.models.leads import LeadReport, LeadReportFund, LeadReportRow
+from app.models.leads import LeadAdSet, LeadQualityReport, LeadQualityRow, LeadReport, LeadReportFund, LeadReportRow
 from app.models.user import Department, PushSubscription, TaskAssignTarget, User, UserSession
 from app.models.recurring import TaskSeries, UserResponsibility  # v2.68
 from app.models.desktop import DesktopDevice  # v2.72
@@ -56,6 +56,9 @@ __all__ = [
     "InvoiceItem",
     "InvoiceVersion",
     "BillEditRequest",
+    "LeadAdSet",
+    "LeadQualityReport",
+    "LeadQualityRow",
     "LeadReport",
     "LeadReportRow",
     "LeadReportFund",

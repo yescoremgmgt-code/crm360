@@ -461,6 +461,31 @@ function EmployeeForm({
               <span className="block text-xs text-slate-500">Adds &quot;Lead Report&quot; to their menu, with a reminder before the due time.</span>
             </span>
           </label>
+          {/* v2.106 */}
+          <label className="mt-2 flex items-start gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 rounded border-slate-300"
+              checked={form.work_roles.includes("ad_sets_manager")}
+              onChange={(e) => toggleRole("ad_sets_manager", e.target.checked)}
+            />
+            <span>
+              <b>Creates and edits ad sets</b> (daily budget, targeting, reel links)
+              <span className="block text-xs text-slate-500">Adds &quot;Ad sets&quot; to their menu.</span>
+            </span>
+          </label>
+          <label className="mt-2 flex items-start gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 rounded border-slate-300"
+              checked={form.work_roles.includes("lead_quality")}
+              onChange={(e) => toggleRole("lead_quality", e.target.checked)}
+            />
+            <span>
+              Fills the <b>daily lead quality report</b> (leads analysed and quality per ad set)
+              <span className="block text-xs text-slate-500">Adds &quot;Lead quality&quot; to their menu, with a reminder before the time you set in Settings.</span>
+            </span>
+          </label>
         </fieldset>
         <fieldset className="rounded-lg border border-slate-200 p-3">
           <legend className="px-1 text-sm font-medium text-slate-700">Video editing</legend>

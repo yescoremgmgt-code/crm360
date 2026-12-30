@@ -1,6 +1,6 @@
 "use client";
 
-import { Eye, FileSpreadsheet, History, PenLine } from "lucide-react";
+import { BarChart3, Eye, FileSpreadsheet, History, PenLine, Star, Target } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -57,6 +57,16 @@ export function LeadReportsHome({ base }: { base: "/admin/lead-reports" | "/empl
         subtitle={`Leads and ad spend per 24 hours (${cfg.cutoff_time} to ${cfg.cutoff_time} next day)${cfg.reporters.length ? `, filled by ${cfg.reporters.join(", ")}` : ""}, due by ${cfg.due_time}. Click a row for the full report.`}
         actions={
           <div className="flex flex-wrap gap-2">
+            {/* v2.106 */}
+            <Link href={`${base}/ad-sets`} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <Target className="h-4 w-4" aria-hidden /> Ad sets
+            </Link>
+            <Link href={`${base}/ad-sets/report`} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <BarChart3 className="h-4 w-4" aria-hidden /> Ad set report
+            </Link>
+            <Link href={base === "/admin/lead-reports" ? "/admin/lead-quality" : "/employee/lead-quality"} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+              <Star className="h-4 w-4" aria-hidden /> Lead quality
+            </Link>
             {cfg.is_reporter && (
               <Link href={`${base}/import`} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
                 <History className="h-4 w-4" aria-hidden /> Add past records
