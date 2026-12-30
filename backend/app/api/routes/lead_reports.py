@@ -167,6 +167,8 @@ class AdSetIn(BaseModel):
     daily_budget: float = Field(ge=0, le=10_000_000)
     targeting: str | None = Field(default=None, max_length=5000)
     reel_links: list[str] = Field(default_factory=list, max_length=20)
+    whatsapp_number: str = Field(min_length=1, max_length=20)  # v2.106.1
+    whatsapp_holder: str = Field(min_length=1, max_length=120)
     status: str = Field(default="running", pattern="^(running|paused|stopped)$")
 
 

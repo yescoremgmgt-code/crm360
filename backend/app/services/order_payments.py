@@ -584,7 +584,9 @@ def _unlock_notices(db: Session, user: User, o: SalesOrder) -> None:
         base._notify(db, base.people_with_role(db, "management"), type="order.payment_ready",
                      title=f"Advance verified — {o.order_code} can be approved", body=o.customer_name, order=o, actor=user)
     elif o.stage == "plate" and satisfied(rows, o, "second", verified_only=True):
-        base._notify(db, base.people_with_role(db, "plate"), type="order.payment_ready",
+        from app.services.order_production import plate_reviewers
+
+        base._notify(db, plate_reviewers(db), type="order.payment_ready",
                      title=f"2nd payment verified — plate can start: {o.order_code}", body=o.customer_name,
                      order=o, actor=user)
     elif (o.stage == "packaging" and o.packaging_status == "completed"

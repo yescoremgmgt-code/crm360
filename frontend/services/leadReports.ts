@@ -143,11 +143,12 @@ export type AdSetStatus = "running" | "paused" | "stopped";
 export interface AdSet {
   id: number; name: string; business: string; business_label: string; platform: string; platform_label: string;
   daily_budget: Num; targeting: string | null; reel_links: string[]; status: AdSetStatus; status_label: string;
+  whatsapp_number: string | null; whatsapp_holder: string | null; // v2.106.1
   created_at: string; updated_at: string;
 }
 export interface AdSetIn {
   name: string; business: string; platform: string; daily_budget: number; targeting: string | null;
-  reel_links: string[]; status: AdSetStatus;
+  reel_links: string[]; whatsapp_number: string; whatsapp_holder: string; status: AdSetStatus;
 }
 export interface AdSetChange { at: string; by: string | null; action: "created" | "changed"; changes: { field: string; from: unknown; to: unknown }[] }
 export type QualityKey = "excellent" | "good" | "average" | "below_average" | "bad";

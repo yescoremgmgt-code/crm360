@@ -95,7 +95,8 @@ def ad_set_out(a: LeadAdSet, *, money: bool = True) -> dict:
     return {"id": a.id, "name": a.name, "business": a.business, "business_label": lr.BUSINESSES.get(a.business, a.business),
             "platform": a.platform, "platform_label": AD_PLATFORMS.get(a.platform, a.platform),
             "daily_budget": lr._money(a.daily_budget) if money else None, "targeting": a.targeting,
-            "reel_links": list(a.reel_links or []), "status": a.status, "status_label": STATUSES.get(a.status, a.status),
+            "reel_links": list(a.reel_links or []), "whatsapp_number": a.whatsapp_number,
+            "whatsapp_holder": a.whatsapp_holder, "status": a.status, "status_label": STATUSES.get(a.status, a.status),
             "created_at": a.created_at, "updated_at": a.updated_at}
 
 
@@ -130,13 +131,29 @@ def _validate(data: dict) -> dict:
     if status not in STATUSES:
         raise ServiceError("Choose running, paused or stopped.", field="status")
     targeting = (data.get("targeting") or "").strip()[:5000] or None
-    return {"name": name, "business": data["business"], "platform": data["platform"], "daily_budget": budget,
+    raw = (data.get("whatsapp_number") or "").strip()
+    digits = "".join(ch for ch in raw if ch.isdigit())
+    if not digits:
+        raise ServiceError("Enter the WhatsApp number the leads come to.", field="whatsapp_number")
+    if len(digits) == 12 and digits.startswith("91"):
+        digits = digits[2:]
+    elif len(digits) == 11 and digits.startswith("0"):
+        digits = digits[1:]
+    if len(digits) != 10 or any(ch not in "0123456789+ -" for ch in raw):
+        raise ServiceError("The WhatsApp number must be a 10-digit mobile number.", field="whatsapp_number")
+    holder = " ".join((data.get("whatsapp_holder") or "").split())
+    if len(holder) < 2:
+        raise ServiceError("Enter who holds the WhatsApp phone.", field="whatsapp_holder")
+    if len(holder) > 120:
+        raise ServiceError("The phone holder's name is too long.", field="whatsapp_holder")
+    return {"whatsapp_number": digits, "whatsapp_holder": holder,"name": name, "business": data["business"], "platform": data["platform"], "daily_budget": budget,
             "targeting": targeting, "reel_links": _clean_links(data.get("reel_links")), "status": status}
 
 
 def _snapshot(a: LeadAdSet) -> dict:
     return {"name": a.name, "business": a.business, "platform": a.platform, "daily_budget": str(lr._money(a.daily_budget)),
-            "targeting": a.targeting, "reel_links": list(a.reel_links or []), "status": a.status}
+            "targeting": a.targeting, "reel_links": list(a.reel_links or []), "whatsapp_number": a.whatsapp_number,
+            "whatsapp_holder": a.whatsapp_holder, "status": a.status}
 
 
 def create_ad_set(db: Session, user: User, data: dict, *, ip: str | None) -> LeadAdSet:

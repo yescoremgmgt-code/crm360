@@ -203,6 +203,17 @@ def plate_approver(user: User) -> bool:
     return base.has_role(user, "plate")
 
 
+DESIGN_ROLES = ("designer", "plate_designer", "designer_incharge")
+
+
+def plate_reviewers(db: Session) -> list[User]:
+    """v2.106.2 (Boss, 30 Dec 2026): plate / final copy notifications go to Lallan Sir only — the "Plate processing"
+    people who are not the Boss and not designers (a designer may have that tick too, but must not get these)."""
+    people = [u for u in base.people_with_role(db, "plate")
+              if not base.is_admin(u) and not any(r in (u.work_roles or []) for r in DESIGN_ROLES)]
+    return people
+
+
 def final_copy_uploader(user: User, o: SalesOrder) -> bool:
     """v2.76: the order's designer (or the Designer In-charge / the Boss) uploads the final copy.
     v2.97: the order's PLATE designer (or any plate designer)."""
@@ -721,7 +732,7 @@ async def upload_final_copy(db: Session, user: User, o: SalesOrder, uploads: lis
         p.stage_status = FINAL_REVIEW
         base._event(db, p, user, "order.final_copy_uploaded", remarks=f"Same plate proof as {o.order_code}",
                     details={"files": names, "shared_with": o.order_code}, frm=pb if pb[1] != FINAL_REVIEW else None, ip=ip)
-    base._notify(db, base.people_with_role(db, "plate"), type="order.plate",
+    base._notify(db, plate_reviewers(db), type="order.plate",
                  title=f"Approve the final copy — {o.order_code}: {o.customer_name}",
                  body=f"{o.product} × {o.quantity}. {len(names)} image(s) from {user.full_name}.", order=o, actor=user)
     db.flush()
@@ -733,7 +744,8 @@ def final_copies_waiting(db: Session, user: User) -> list[dict]:
     and his Windows desktop alert box. Empty for anyone else."""
     from app.models import OrderEvent, OrderFile
 
-    if not plate_approver(user):
+    # v2.106.2: the pop-up is Lallan Sir's only — not the Boss, not designers who also have the plate tick
+    if not plate_approver(user) or base.is_admin(user) or any(r in (user.work_roles or []) for r in DESIGN_ROLES):
         return []
     orders = list(db.scalars(select(SalesOrder).where(
         SalesOrder.stage == "plate", SalesOrder.stage_status.in_((FINAL_REVIEW, AWAITING_APPROVAL)))
@@ -814,7 +826,7 @@ def remove_final_copy(db: Session, user: User, o: SalesOrder, file_id: int, reas
                 details={"file": f.original_filename, "images_left": left},
                 frm=before if o.stage_status != before[1] else None, ip=ip)
     if was_review:
-        base._notify(db, [u.id for u in base.people_with_role(db, "plate") if u.id != user.id], type="order.plate",
+        base._notify(db, [u.id for u in plate_reviewers(db) if u.id != user.id], type="order.plate",
                      title=f"Final copy image removed — {o.order_code}: {o.customer_name}",
                      body=(f"{user.full_name} removed {f.original_filename}: {reason}. "
                            + (f"{left} image(s) left to approve." if left else "No images left — back with the designer.")),

@@ -186,6 +186,7 @@ export function LeadQualityForm({ base, day }: { base: Base; day: string }) {
                       {l.leads !== null && <> · <b className="text-slate-700">{l.leads} leads</b></>}
                       {q.show_money && l.spend !== null && l.leads !== null && <> · {rupees(l.spend)} · CPL {cplText(l.spend, l.leads)}</>}
                     </p>
+                    {l.whatsapp_number && <p className="text-xs text-slate-500">WhatsApp {l.whatsapp_number}{l.whatsapp_holder && ` · held by ${l.whatsapp_holder}`}</p>}
                   </div>
                   <div className="flex flex-wrap gap-1">
                     {l.reel_links.map((x, i) => (

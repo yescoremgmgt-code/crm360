@@ -66,6 +66,8 @@ class LeadAdSet(Base):
     daily_budget: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     targeting: Mapped[str | None] = mapped_column(Text)
     reel_links: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    whatsapp_number: Mapped[str | None] = mapped_column(String(20))  # v2.106.1
+    whatsapp_holder: Mapped[str | None] = mapped_column(String(120))  # who holds that phone
     status: Mapped[str] = mapped_column(String(10), nullable=False, default="running")
     created_by_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)

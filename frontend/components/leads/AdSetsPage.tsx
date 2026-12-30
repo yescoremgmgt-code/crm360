@@ -1,6 +1,6 @@
 "use client";
 
-import { ArrowLeft, BarChart3, ExternalLink, History, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowLeft, BarChart3, ExternalLink, History, MessageCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 
@@ -15,10 +15,11 @@ import {
 const STATUS_TONE: Record<AdSetStatus, "green" | "amber" | "slate"> = { running: "green", paused: "amber", stopped: "slate" };
 const FIELD_LABEL: Record<string, string> = {
   name: "Name", business: "Business", platform: "Platform", daily_budget: "Daily budget", targeting: "Targeting",
-  reel_links: "Reel links", status: "Status",
+  reel_links: "Reel links", status: "Status", whatsapp_number: "WhatsApp number", whatsapp_holder: "WhatsApp phone holder",
 };
-type Draft = { name: string; business: string; platform: string; budget: string; targeting: string; links: string[]; status: AdSetStatus };
-const empty = (): Draft => ({ name: "", business: "yes_print", platform: "meta", budget: "", targeting: "", links: [""], status: "running" });
+type Draft = { name: string; business: string; platform: string; budget: string; targeting: string; links: string[]; status: AdSetStatus;
+  wa: string; holder: string };
+const empty = (): Draft => ({ name: "", business: "yes_print", platform: "meta", budget: "", targeting: "", links: [""], status: "running", wa: "", holder: "" });
 
 /** v2.106: ad sets, created once (Hitesh). Each day's lead report then has one line per running ad set. */
 export function AdSetsPage({ base }: { base: "/admin/lead-reports" | "/employee/lead-reports" }) {
@@ -56,6 +57,7 @@ export function AdSetsPage({ base }: { base: "/admin/lead-reports" | "/employee/
     setD(a === "new" ? empty() : {
       name: a.name, business: a.business, platform: a.platform, budget: String(Number(a.daily_budget ?? 0)),
       targeting: a.targeting ?? "", links: a.reel_links.length ? [...a.reel_links] : [""], status: a.status,
+      wa: a.whatsapp_number ?? "", holder: a.whatsapp_holder ?? "",
     });
     if (a !== "new") adSetsService.changes(a.id).then(setChanges).catch(() => setChanges([]));
   }
@@ -66,6 +68,7 @@ export function AdSetsPage({ base }: { base: "/admin/lead-reports" | "/employee/
     const body: AdSetIn = {
       name: d.name.trim(), business: d.business, platform: d.platform, daily_budget: Number(d.budget) || 0,
       targeting: d.targeting.trim() || null, reel_links: d.links.map((x) => x.trim()).filter(Boolean), status: d.status,
+      whatsapp_number: d.wa.trim(), whatsapp_holder: d.holder.trim(),
     };
     try {
       if (editing === "new") await adSetsService.create(body);
@@ -80,10 +83,17 @@ export function AdSetsPage({ base }: { base: "/admin/lead-reports" | "/employee/
   }
 
   async function setStatus(a: AdSet, status: AdSetStatus) {
+    if (!a.whatsapp_number || !a.whatsapp_holder) {
+      open(a); // made before WhatsApp details were asked: fill them first
+      setD((x) => ({ ...x, status }));
+      setFormErr("Add the WhatsApp number and phone holder, then save.");
+      return;
+    }
     try {
       await adSetsService.update(a.id, {
         name: a.name, business: a.business, platform: a.platform, daily_budget: Number(a.daily_budget ?? 0),
         targeting: a.targeting, reel_links: a.reel_links, status,
+        whatsapp_number: a.whatsapp_number, whatsapp_holder: a.whatsapp_holder,
       });
       await load();
     } catch (e) {
@@ -133,6 +143,13 @@ export function AdSetsPage({ base }: { base: "/admin/lead-reports" | "/employee/
                 <Badge tone={STATUS_TONE[a.status]}>{a.status_label}</Badge>
               </div>
               <p className="mt-2 text-sm text-slate-700">Daily budget <b className="tabular-nums">{rupees(a.daily_budget)}</b></p>
+              {a.whatsapp_number ? (
+                <p className="mt-1 flex items-center gap-1.5 text-sm text-slate-700">
+                  <MessageCircle className="h-4 w-4 text-green-600" aria-hidden />
+                  <a href={`https://wa.me/91${a.whatsapp_number}`} target="_blank" rel="noreferrer" className="font-medium tabular-nums text-navy-700 hover:underline">{a.whatsapp_number}</a>
+                  {a.whatsapp_holder && <span className="text-slate-500">· held by <b className="font-medium text-slate-700">{a.whatsapp_holder}</b></span>}
+                </p>
+              ) : <p className="mt-1 text-xs text-amber-700">WhatsApp number not added yet</p>}
               {a.targeting && <p className="mt-1 line-clamp-3 whitespace-pre-wrap text-xs text-slate-600"><span className="font-medium text-slate-700">Targeting:</span> {a.targeting}</p>}
               {a.reel_links.length > 0 && (
                 <div className="mt-2 flex flex-wrap gap-1.5">
@@ -159,7 +176,7 @@ export function AdSetsPage({ base }: { base: "/admin/lead-reports" | "/employee/
       <Modal open={editing !== null} onClose={() => setEditing(null)} title={editing === "new" ? "New ad set" : "Edit ad set"} size="lg"
         footer={<>
           <Button variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
-          <Button loading={busy} disabled={d.name.trim().length < 2 || d.budget.trim() === ""} onClick={() => void save()}>Save</Button>
+          <Button loading={busy} disabled={d.name.trim().length < 2 || d.budget.trim() === "" || d.wa.replace(/\D/g, "").length < 10 || d.holder.trim().length < 2} onClick={() => void save()}>Save</Button>
         </>}>
         <div className="space-y-3">
           <Field label="Ad set name *" name="as-name" value={d.name} maxLength={120} onChange={(e) => setD({ ...d, name: e.target.value })}
@@ -171,6 +188,12 @@ export function AdSetsPage({ base }: { base: "/admin/lead-reports" | "/employee/
               options={[{ value: "meta", label: "Meta" }, { value: "google", label: "Google" }]} />
             <Field label="Daily budget (₹) *" name="as-budget" type="number" min={0} step="1" inputMode="decimal" value={d.budget}
               onChange={(e) => setD({ ...d, budget: e.target.value })} />
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="WhatsApp number (leads come to) *" name="as-wa" type="tel" inputMode="tel" maxLength={16} value={d.wa}
+              onChange={(e) => setD({ ...d, wa: e.target.value })} placeholder="10-digit mobile number" voice={false} />
+            <Field label="WhatsApp phone holder *" name="as-holder" value={d.holder} maxLength={120}
+              onChange={(e) => setD({ ...d, holder: e.target.value })} placeholder="Who keeps this phone, e.g. Kavita" voice={false} />
           </div>
           <TextAreaField label="Detailed targeting" name="as-targeting" value={d.targeting} rows={4} maxLength={5000}
             onChange={(e) => setD({ ...d, targeting: e.target.value })} placeholder="Age, gender, locations, interests, behaviours, exclusions…" />

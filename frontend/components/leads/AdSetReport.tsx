@@ -88,6 +88,7 @@ export function AdSetReport({ base }: { base: "/admin/lead-reports" | "/employee
                     <td className="px-3 py-2">
                       <div className="font-medium text-slate-900">{a.name}</div>
                       <div className="text-xs text-slate-500">{a.business_label} · {a.platform_label}{a.status !== "running" && ` · ${a.status_label}`}</div>
+                      {a.whatsapp_number && <div className="text-xs text-slate-500">WhatsApp {a.whatsapp_number}{a.whatsapp_holder && ` · ${a.whatsapp_holder}`}</div>}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">{rupees(a.daily_budget)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">
