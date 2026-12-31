@@ -50,6 +50,7 @@ export interface DesignReviewCard {
 }
 
 export interface VendorJob {
+  part_of?: string | null; // v2.111: "Part of SO-0341"
   order_id: number;
   order_code: string;
   customer_name: string;

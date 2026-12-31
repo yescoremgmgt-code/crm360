@@ -50,12 +50,15 @@ def options(o: SalesOrder) -> list[dict]:
     if o.stage == "cancelled" or o.stage not in FLOW:
         return []
     at = FLOW.index(o.stage)
-    return [{"stage": k, "label": v, "needs_designer": k in NEEDS_DESIGNER,
+    return [{"stage": k, "label": PART_LABELS.get(k, v) if o.parent_id else v, "needs_designer": k in NEEDS_DESIGNER,
              "direction": "forward" if FLOW.index(k) > at else "back"}
             for k, v in TARGETS.items() if FLOW.index(k) != at and _part_ok(o, k)]
 
 
-PART_TARGETS = ("designing", "sales_review", "plate", "production", "packaging")
+# v2.111 (Boss, 31 Dec 2026): each product (part) is moved on its own after plates — up to "packed", where it
+# waits for the main order, which is dispatched as one
+PART_TARGETS = ("designing", "sales_review", "plate", "production", "packaging", "dispatch")
+PART_LABELS = {"dispatch": "Packed — goes with the main order"}
 
 
 def _part_ok(o: SalesOrder, target: str) -> bool:
@@ -154,6 +157,15 @@ def set_stage(db: Session, user: User, o: SalesOrder, target: str, *, designer_i
                            "A part goes no further than packaging — it is dispatched with its main order.", field="stage")
     if o.stage not in FLOW or FLOW.index(target) == FLOW.index(o.stage):
         raise ServiceError("The order is already at this stage.", field="stage")
+    if o.parent_id is not None and target == "dispatch":  # v2.111: a part is "packed — goes with the main order"
+        if o.stage != "packaging":
+            set_stage(db, user, o, "packaging", designer_id=designer_id, dispatch_date=None, remarks=remarks, ip=ip)
+        o.packaging_status = "completed"
+        o.packaging_completed_at = o.packaging_completed_at or utcnow()
+        from app.services.order_parts import join_main
+
+        join_main(db, user, o, ip=ip)
+        return o
     if FLOW.index(target) < FLOW.index(o.stage):  # v2.51: backwards
         return move_back(db, user, o, target, designer_id=designer_id, remarks=remarks, ip=ip)
 

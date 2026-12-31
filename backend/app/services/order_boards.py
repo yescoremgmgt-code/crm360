@@ -144,6 +144,13 @@ def review_boxes(db: Session, user: User) -> list[dict]:
 
 # ----------------------------------------------------------------------------- vendors board
 
+def _main_code(o: SalesOrder) -> str | None:
+    """v2.111: "Part of SO-0341" — the main order's code for a part (it is the part's code without "-N")."""
+    if o.parent_id is None or not o.order_code or "-" not in o.order_code[3:]:
+        return None
+    return o.order_code.rsplit("-", 1)[0]
+
+
 def _job(o: SalesOrder, *, step: str, status: str, sent_on: date | None, expected: date | None,
          version_id: int | None, t: date, gate=None, backdated: bool = False) -> dict:
     due = expected or o.delivery_date
@@ -152,8 +159,10 @@ def _job(o: SalesOrder, *, step: str, status: str, sent_on: date | None, expecte
     warn = not (o.is_old or backdated) and (gate is None or not gate.paused)
     overdue = warn and (gate.due_counts(due, t) if gate is not None else bool(due and due < t))
     return {
-        "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name, "product": o.product,
-        "quantity": o.quantity, "unit": o.unit, "step": step, "status": status, "sent_on": sent_on,
+        # v2.111: one product per job — a part shows only its own product, the main order only what it still has
+        "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name, "product": job_product(o),
+        "quantity": job_quantity(o), "unit": o.unit, "step": step, "status": status, "sent_on": sent_on,
+        "part_of": _main_code(o),
         "days_at_vendor": (t - sent_on).days if sent_on and sent_on <= t else None,
         "due": due, "due_source": "expected" if expected else ("delivery" if due else None),
         "overdue": bool(overdue), "due_today": bool(warn and due and due == t), "version_id": version_id,

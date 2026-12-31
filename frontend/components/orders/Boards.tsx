@@ -108,6 +108,7 @@ export function VendorsBoardPage() {
                               <Badge tone="slate">{j.step}</Badge>
                             </div>
                             <div className="truncate font-medium text-slate-900">{j.customer_name} · {j.product}</div>
+                            {j.part_of && <div className="text-[11px] text-sky-700">Part of {j.part_of}</div>}
                             <div className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-slate-500">
                               <span>{j.status}</span>
                               <span>{j.quantity.toLocaleString("en-IN")} {j.unit}</span>
