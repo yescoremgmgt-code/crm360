@@ -484,16 +484,19 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
   const base = useBase();
   const { data, error, refresh } = useBoard<PlatesBoard>(mine ? boardsService.myPlates : boardsService.plates);
   const [open, setOpen] = useState<{ id: number; code: string } | null>(null);
-  const [view, setView] = useState<"rows" | "steps">("rows");
+  const [view, setView] = useState<"products" | "rows" | "steps">("products"); // v2.110: by product is the default
   const [step, setStep] = useState("");
   const [who, setWho] = useState("");
   const [q, setQ] = useState("");
   useEffect(() => {
-    try { if (localStorage.getItem("ct360.plates.view") === "steps") setView("steps"); } catch { /* no storage */ }
+    try {
+      const v = localStorage.getItem("ct360.plates.view2");
+      if (v === "steps" || v === "rows") setView(v);
+    } catch { /* no storage */ }
   }, []);
-  const pickView = (v: "rows" | "steps") => {
+  const pickView = (v: "products" | "rows" | "steps") => {
     setView(v);
-    try { localStorage.setItem("ct360.plates.view", v); } catch { /* no storage */ }
+    try { localStorage.setItem("ct360.plates.view2", v); } catch { /* no storage */ }
   };
   // v2.109: Plates | No plates (direct print)
   const [kind, setKind] = useState<"plates" | "direct">("plates");
@@ -591,13 +594,34 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
               </select>
             )}
             <div className="ml-auto inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-xs" role="group" aria-label="View">
-              {([["rows", "By designer"], ["steps", "By step"]] as const).map(([v, l]) => (
+              {([["products", "By product"], ["rows", "By designer"], ["steps", "By step"]] as const).map(([v, l]) => (
                 <button key={v} type="button" onClick={() => pickView(v)}
                   className={cx("rounded-md px-3 py-1.5 font-medium", view === v ? "bg-navy-900 text-white" : "text-slate-600 hover:bg-slate-50")}>{l}</button>
               ))}
             </div>
           </div>
-          {view === "rows" ? (
+          {view === "products" ? (
+            // v2.110: same products together — one column per product (the Products list order, then Other)
+            <div className="flex gap-3 overflow-x-auto pb-2">
+              {(() => {
+                const order = data.product_types ?? [];
+                const types = [...order, ...Array.from(new Set(all.map((c) => c.product_type ?? "Other"))).filter((t) => !order.includes(t))];
+                const cols = types.map((t) => ({ t, cs: all.filter((c) => (c.product_type ?? "Other") === t) })).filter((x) => x.cs.length);
+                if (!cols.length) return <p className="px-1 py-6 text-sm text-slate-400">Nothing here.</p>;
+                return cols.map(({ t, cs }) => (
+                  <div key={t} className="w-72 shrink-0 rounded-xl bg-slate-50 p-2 ring-1 ring-slate-200">
+                    <div className="mb-2 flex items-center gap-2 px-1">
+                      <span className="font-semibold text-slate-900">{t}</span>
+                      <span className="ml-auto text-sm font-bold tabular-nums text-slate-700">{cs.length}</span>
+                    </div>
+                    <div className="space-y-1.5">
+                      {withPartners(cs, everyone).map(({ c, partner }) => <PlateCardView key={c.order_id} c={c} partner={partner} showDesigner={!mine} base={base} board={data} onDone={refresh} pair={pair} onOpen={() => setOpen({ id: c.order_id, code: c.order_code })} />)}
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+          ) : view === "rows" ? (
             <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
               {data.designers.filter((d) => !who || String(d.id) === who).map((d) => {
                 const cs = d.cards.filter(match);

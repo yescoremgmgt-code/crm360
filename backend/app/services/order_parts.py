@@ -171,25 +171,28 @@ def _make_part(db: Session, o: SalesOrder, chosen: list[OrderItem], *, stage: tu
 # split automatically: the main order keeps product 1, every other product becomes a part. Only while the final
 # copy is still needed and none is uploaded (an uploaded / approved proof is never disturbed).
 
-def plate_splittable(db: Session, o: SalesOrder) -> bool:
+def plate_splittable(db: Session, o: SalesOrder, *, force: bool = False) -> bool:
+    """force (v2.110): moved back to Plate — split even when an old final copy is on the order."""
     from app.models import OrderFile
 
     if o.stage != "plate" or o.stage_status != "final_copy_needed" or o.order_type == "digital":
         return False
     if len(work_items(o)) < 2:
         return False
-    if o.plate_pair_id:
+    if o.plate_pair_id or o.print_group_id:
         return False
+    if force:
+        return True
     has_final = db.scalar(select(func.count()).select_from(OrderFile).where(
         OrderFile.order_id == o.id, OrderFile.category == "final_copy", OrderFile.deleted_at.is_(None))) or 0
     return not has_final
 
 
-def split_at_plate(db: Session, user, o: SalesOrder, *, ip: str | None = None) -> list[SalesOrder]:
+def split_at_plate(db: Session, user, o: SalesOrder, *, ip: str | None = None, force: bool = False) -> list[SalesOrder]:
     """One card per product at Plate. Returns the new parts (empty when the order isn't splittable)."""
     from app.services import order_design as design
 
-    if not plate_splittable(db, o):
+    if not plate_splittable(db, o, force=force):
         return []
     its = work_items(o)
     made = []
@@ -199,6 +202,7 @@ def split_at_plate(db: Session, user, o: SalesOrder, *, ip: str | None = None) -
         p.sales_review_remarks = o.sales_review_remarks
         p.plate_status = "pending"
         p.plate_designer_id = o.plate_designer_id
+        p.no_plate = o.no_plate  # v2.110: a No-plates job stays on No plates
         made.append(p)
     db.flush()
     db.refresh(o)

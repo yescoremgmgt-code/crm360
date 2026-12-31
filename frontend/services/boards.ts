@@ -16,6 +16,7 @@ export interface PlateCard {
   // v2.109: no plate (direct print) and print groups
   no_plate?: boolean;
   can_mark?: boolean;
+  product_type?: string; // v2.110: product column
   group?: { lead_id: number; members: { id: number; order_code: string; customer_name: string; product: string; quantity: number; unit: string }[] } | null;
 }
 export interface PlatesBoard {
@@ -23,6 +24,7 @@ export interface PlatesBoard {
   steps: { key: string; label: string; count: number }[];
   designers: { id: number; name: string; cards: PlateCard[] }[];
   plate_designers?: { id: number; name: string }[]; // v2.97
+  product_types?: string[]; // v2.110: column order (the Products list, then "Other")
 }
 
 export interface DesignReviewCard {

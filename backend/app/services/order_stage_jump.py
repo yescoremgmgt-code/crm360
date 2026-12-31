@@ -261,3 +261,9 @@ def _to_plate(db: Session, user: User, o: SalesOrder) -> None:
     if o.plate_designer_id and o.plate_designer_id != user.id:
         base._notify(db, [o.plate_designer_id], type="order.plate", title=f"Final copy needed: {o.order_code}",
                      body=f"{o.customer_name} — stage set to Plate by {user.full_name}", order=o, actor=user)
+    # v2.110 (Boss, 31 Dec 2026): an order put back at Plate splits into one card per product, even with an old
+    # final copy — every card needs a new final copy and Lallan Sir's approval
+    from app.services.order_parts import split_at_plate
+
+    db.flush()
+    split_at_plate(db, user, o, force=True)

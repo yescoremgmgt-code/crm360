@@ -364,6 +364,22 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
     from app.services.direct_print import can_mark
 
     mark_ok = can_mark(user)
+    # v2.110 (Boss, 31 Dec 2026): cards sorted into product columns, in the order of the Boss's Products list
+    from app.models import ProductOption
+
+    plist = [p.name for p in db.scalars(select(ProductOption).where(ProductOption.is_active.is_(True))
+                                        .order_by(ProductOption.position, ProductOption.id))]
+
+    def ptype(o: SalesOrder) -> str:
+        its = items_of(o)
+        name = ((its[0].product if its else o.product) or "").strip().lower()
+        best = None
+        for p in plist:  # the longest list name the product starts with ("File Cover Premium" → "File Cover Premium")
+            pl = p.strip().lower()
+            if pl and (name == pl or name.startswith(pl + " ") or name.startswith(pl)) and (best is None or len(pl) > len(best)):
+                best = p
+        return best or "Other"
+
     cards = []
     for o in orders:
         fc = last_fc.get(o.id)
@@ -409,7 +425,7 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
             "can_upload": bool(perms.get("final_copy_upload")), "can_approve": bool(perms.get("plate_approve")),
             "can_email": bool(perms.get("plate_email")),
             # v2.109: no plate (direct print) and print groups
-            "no_plate": bool(o.no_plate), "can_mark": mark_ok,
+            "no_plate": bool(o.no_plate), "can_mark": mark_ok, "product_type": ptype(o),  # v2.110
             "group": ({"lead_id": o.print_group_id,
                        "members": [{"id": x.id, "order_code": x.order_code, "customer_name": x.customer_name,
                                     "product": job_product(x), "quantity": job_quantity(x), "unit": x.unit} for x in grp]}
@@ -431,7 +447,8 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
     rows.sort(key=lambda r: (-len(r["cards"]), r["name"].lower()))
     counts = {k: sum(1 for c in cards if c["step"] == k) for k, _ in PLATE_STEPS}
     return {"today": today(), "mine": mine, "steps": [{"key": k, "label": lab, "count": counts[k]} for k, lab in PLATE_STEPS],
-            "designers": rows, "total": len(cards), "plate_designers": designer_list}
+            "designers": rows, "total": len(cards), "plate_designers": designer_list,
+            "product_types": plist + ["Other"]}  # v2.110: column order
 
 
 # ----------------------------------------------------------------------------- plate progress for designers
