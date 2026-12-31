@@ -70,7 +70,7 @@ def ready_out(o: SalesOrder) -> dict:
 
 
 def _check(db: Session, user: User, *, order_ids: list[int], vendor_id: int, printer_id: int, has_files,
-           direct: bool = False):
+           direct: bool = False, plates: int | None = None):
     """The checks before anything is sent (same for both ways of sending).
     v2.109 direct print: no plate vendor — the e-mail goes to the printer."""
     from app.services import order_payments as pay
@@ -82,6 +82,10 @@ def _check(db: Session, user: User, *, order_ids: list[int], vendor_id: int, pri
         raise ServiceError("Tick at least one job.")
     if len(ids) > MAX_JOBS:
         raise ServiceError(f"Up to {MAX_JOBS} jobs in one e-mail.")
+    if not direct:  # v2.112: one total number of plates for the whole e-mail (internal record)
+        from app.services.plate_records import clean_plates
+
+        clean_plates(plates)
     printer = db.get(Vendor, printer_id) if printer_id else None
     if printer is None or not printer.is_active or "printing" not in (printer.services or []):
         raise ServiceError("Choose the printer (a vendor marked Printing).", field="printer_id")
@@ -116,7 +120,8 @@ def _check(db: Session, user: User, *, order_ids: list[int], vendor_id: int, pri
 
 
 def deliver(db: Session, user: User, *, ids: list[int], vendor: Vendor, printer: Vendor, orders: dict,
-            note: str | None, saved: dict[int, list[tuple[str, Path]]], ip: str | None, direct: bool = False) -> dict:
+            note: str | None, saved: dict[int, list[tuple[str, Path]]], ip: str | None, direct: bool = False,
+            plates: int | None = None) -> dict:
     """Big files to Google Drive, the rest attached, one Gmail to the plate vendor, then every job marked sent."""
     from app.services.tasks import today
 
@@ -194,17 +199,24 @@ def deliver(db: Session, user: User, *, ids: list[int], vendor: Vendor, printer:
                     details={"vendor": vendor.name, "email": vendor.email.strip(), "printer": printer.name, "files": names,
                              "direct_print": direct,
                              "drive_links": [links[(i, n)] for n in names if (i, n) in links], "gmail_id": msg_id,
-                             "with": [orders[j].order_code for j in ids if j != i]})
+                             "with": [orders[j].order_code for j in ids if j != i],
+                             **({"plates": plates} if not direct and plates else {})})
+    if not direct and plates:  # v2.112: one total for the whole e-mail
+        from app.services.plate_records import record
+
+        record(db, user, vendor=vendor, vendor_name=vendor.name, plates=int(plates),
+               orders=[orders[i] for i in ids], manual=False, gmail_id=msg_id)
     return {"sent": len(ids), "to": vendor.email.strip(), "printer": printer.name, "attached": len(attach),
             "drive_links": len(links)}
 
 
 async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int, printer_id: int,
-               note: str | None, files: dict[int, list], ip: str | None, direct: bool = False) -> dict:
+               note: str | None, files: dict[int, list], ip: str | None, direct: bool = False,
+               plates: int | None = None) -> dict:
     """v2.77: the e-mail goes to the PLATE VENDOR; the printer (one for all jobs in the send) is only recorded
     in the CRM as each job's printing vendor - the e-mail says nothing about it. (Files in one request.)"""
     ids, vendor, printer, orders = _check(db, user, order_ids=order_ids, vendor_id=vendor_id, printer_id=printer_id,
-                                          has_files=lambda oid: bool(files.get(oid)), direct=direct)
+                                          has_files=lambda oid: bool(files.get(oid)), direct=direct, plates=plates)
     tmp = Path(tempfile.mkdtemp(prefix="ct360-plate-"))
     try:
         saved: dict[int, list[tuple[str, Path]]] = {}
@@ -223,7 +235,7 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
                     raise ServiceError(f"{name} is empty.")
                 saved.setdefault(oid, []).append((name, dest))
         return deliver(db, user, ids=ids, vendor=vendor, printer=printer, orders=orders, note=note, saved=saved, ip=ip,
-                       direct=direct)
+                       direct=direct, plates=plates)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)  # the CDR files are never kept
 
@@ -309,10 +321,11 @@ def _job_write(job_id: str, data: dict) -> None:
 
 
 def send_uploaded(db: Session, user: User, *, order_ids: list[int], vendor_id: int, printer_id: int,
-                  note: str | None, files: dict[int, list[str]], ip: str | None, direct: bool = False) -> dict:
+                  note: str | None, files: dict[int, list[str]], ip: str | None, direct: bool = False,
+                  plates: int | None = None) -> dict:
     """Checks now (errors show at once), then the Drive upload + e-mail run in the background."""
     ids, vendor, printer, orders = _check(db, user, order_ids=order_ids, vendor_id=vendor_id, printer_id=printer_id,
-                                          has_files=lambda oid: bool(files.get(oid)), direct=direct)
+                                          has_files=lambda oid: bool(files.get(oid)), direct=direct, plates=plates)
     saved: dict[int, list[tuple[str, str]]] = {}
     dirs: list[str] = []
     for oid in ids:
@@ -332,22 +345,24 @@ def send_uploaded(db: Session, user: User, *, order_ids: list[int], vendor_id: i
     UP_ROOT.mkdir(parents=True, exist_ok=True)
     _job_write(job_id, {"user_id": user.id, "status": "running", "message": "Sending…", "started": _time.time()})
     t = threading.Thread(target=_run_job, name=f"plate-send-{job_id[:8]}", daemon=True,
-                         args=(job_id, user.id, ids, vendor.id, printer.id, note, saved, dirs, ip, direct))
+                         args=(job_id, user.id, ids, vendor.id, printer.id, note, saved, dirs, ip, direct, plates))
     t.start()
     return {"job_id": job_id}
 
 
 def _run_job(job_id: str, user_id: int, ids: list[int], vendor_id: int, printer_id: int, note: str | None,
-             saved: dict[int, list[tuple[str, str]]], dirs: list[str], ip: str | None, direct: bool = False) -> None:
+             saved: dict[int, list[tuple[str, str]]], dirs: list[str], ip: str | None, direct: bool = False,
+             plates: int | None = None) -> None:
     from app.core.database import SessionLocal
 
     db = SessionLocal()
     try:
         user = db.get(User, user_id)
         ids2, vendor, printer, orders = _check(db, user, order_ids=ids, vendor_id=vendor_id, printer_id=printer_id,
-                                               has_files=lambda oid: bool(saved.get(oid)), direct=direct)
+                                               has_files=lambda oid: bool(saved.get(oid)), direct=direct, plates=plates)
         out = deliver(db, user, ids=ids2, vendor=vendor, printer=printer, orders=orders, note=note,
-                      saved={k: [(n, Path(p)) for n, p in v] for k, v in saved.items()}, ip=ip, direct=direct)
+                      saved={k: [(n, Path(p)) for n, p in v] for k, v in saved.items()}, ip=ip, direct=direct,
+                      plates=plates)
         db.commit()
         _job_write(job_id, {"user_id": user_id, "status": "done", "result": out})
     except ServiceError as e:

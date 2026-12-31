@@ -111,6 +111,14 @@ export interface OrderListItem {
   items_count?: number;
 }
 
+/** v2.112: plates made, per plate vendor. */
+export interface PlateReport {
+  start: string; end: string; total_plates: number; total_sends: number;
+  vendors: { vendor: string; plates: number; sends: number; jobs: number }[];
+  sends: { id: number; sent_at: string; vendor: string; plates: number; orders: string; order_ids: number[]; customers: string;
+    by: string | null; manual: boolean; failed: boolean; note: string | null }[];
+}
+
 /** v2.108: product-wise work — the main order and its parts (SO-0341-1, -2 …). */
 export interface PartsInfo {
   main_id: number;
@@ -359,6 +367,7 @@ export interface ProductionOverview {
     remarks: string | null;
     by: UserBrief | null;
     vendor_sent_on?: string | null; // v2.32
+    plates?: number | null; // v2.112
   };
   plate_statuses: StatusOption[];
   processes: ProcessRow[];
@@ -571,7 +580,7 @@ export const ordersService = {
   // v2.105: big CDR files — pieces, then a background send
   plateUploadStart: (name: string, size: number) => api<{ id: string; chunk: number }>("/plate/uploads", { method: "POST", body: { name, size } }),
   plateUploadChunk: (id: string, offset: number, piece: Blob) => apiPutBytes<{ received: number }>(`/plate/uploads/${id}?offset=${offset}`, piece),
-  plateSendUploaded: (body: { order_ids: number[]; vendor_id: number; printer_id: number; note?: string | null; files: Record<number, string[]>; direct?: boolean }) =>
+  plateSendUploaded: (body: { order_ids: number[]; vendor_id: number; printer_id: number; note?: string | null; files: Record<number, string[]>; direct?: boolean; plates?: number | null }) =>
     api<{ job_id: string }>("/plate/send-uploaded", { method: "POST", body }),
   plateSendJob: (id: string) => api<{ status: "running" | "done" | "error"; message?: string; result?: { sent: number; to: string; printer: string; attached: number; drive_links: number } }>(`/plate/send-jobs/${id}`),
   plateSend: (form: FormData) => apiUpload<{ sent: number; to: string; printer: string; attached: number; drive_links: number }>("/plate/send", form),
@@ -626,8 +635,10 @@ export const ordersService = {
   changeSalesperson: (id: number, salesperson_id: number, reason?: string) =>
     api<Order>(`/orders/${id}/salesperson`, { method: "POST", body: { salesperson_id, reason: reason || null } }),
   production: (id: number) => api<ProductionOverview>(`/orders/${id}/production`),
-  setPlate: (id: number, status: string, vendor_id: number | null, remarks: string, vendor_sent_on?: string | null) =>
-    api<Order>(`/orders/${id}/plate`, { method: "POST", body: { status, vendor_id, remarks: remarks || null, vendor_sent_on: vendor_sent_on || null } }),
+  setPlate: (id: number, status: string, vendor_id: number | null, remarks: string, vendor_sent_on?: string | null, plates?: number | null) =>
+    api<Order>(`/orders/${id}/plate`, { method: "POST", body: { status, vendor_id, remarks: remarks || null, vendor_sent_on: vendor_sent_on || null, plates: plates || null } }),
+  plateReport: (start: string, end: string) => api<PlateReport>(`/plate/report?start=${start}&end=${end}`), // v2.112
+  fixPlates: (sendId: number, plates: number) => api<{ ok: boolean }>(`/plate/sends/${sendId}`, { method: "PUT", body: { plates } }),
   plateResend: (id: number, reason: string) => // v2.107
     api<Order>(`/orders/${id}/plate-resend`, { method: "POST", body: { reason } }),
   plateApprove: (id: number, remarks?: string) =>

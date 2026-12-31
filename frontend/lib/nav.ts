@@ -99,6 +99,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "All Tasks", href: "/admin/tasks", icon: ListChecks },
   { label: "Team today", href: "/admin/team-today", icon: CalendarCheck }, // v2.75
   { label: "Ready to send plate", href: "/admin/plate-ready", icon: Send }, // v2.76
+  { label: "Plates report", href: "/admin/plate-report", icon: Layers }, // v2.112
   { label: "Transport charges", href: "/admin/freight", icon: Truck }, // v2.96
   { label: "My Tasks", href: "/admin/my-tasks", icon: ClipboardList },
   { label: "Lead Reports", href: "/admin/lead-reports", icon: TrendingUp },
@@ -169,6 +170,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "Designers Board", href: "/employee/boards/designers", icon: Palette, roles: ["management", "designer_incharge"] },
   { label: "Plates Board", href: "/employee/boards/plates", icon: Layers, roles: ["management", "designer_incharge", "plate", "plate_designer"] }, // v2.90, v2.97
   { label: "Ready to send plate", href: "/employee/plate-ready", icon: Send, roles: ["designer_incharge", "plate_designer"] }, // v2.76, v2.97
+  { label: "Plates report", href: "/employee/plate-report", icon: Layers, roles: ["plate"] }, // v2.112: Lallan Sir
   { label: "Transport charges", href: "/employee/freight", icon: Truck, roles: ["dispatch", "management", "accounts"] }, // v2.96
   { label: "My Board", href: "/employee/boards/my-design", icon: Palette, roles: ["designer"] }, // v2.55: own jobs
   { label: "My Plates", href: "/employee/boards/my-plates", icon: Layers, roles: ["designer", "plate_designer"] }, // v2.90; v2.97 plate designers

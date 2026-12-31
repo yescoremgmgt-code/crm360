@@ -26,6 +26,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
   const [progress, setProgress] = useState<string | null>(null); // v2.105
   // v2.109: "Direct to printer" — no-plate jobs, the e-mail goes to the printer
   const [direct, setDirect] = useState(false);
+  const [plates, setPlates] = useState(""); // v2.112: one total for the whole e-mail
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get("direct") === "1") setDirect(true);
   }, []);
@@ -63,12 +64,13 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
     if (!ticked.length) { setErr("Tick at least one job."); return; }
     if (missing.length) { setErr(`Attach the ${direct ? "print" : "CDR"} file for every ticked job.`); return; }
     if (!direct && !vendorId) { setErr("Choose the plate vendor."); return; }
+    if (!direct && !(Number(plates) >= 1)) { setErr("Enter the number of plates for this e-mail."); return; }
     if (!printerId) { setErr("Choose the printer."); return; }
     if (ticked.some((id) => (picked[id] ?? []).some((f) => f.size > 500 * 1024 * 1024))) { setErr("A file is over 500 MB — share it by Drive instead."); return; }
     const v = vendors.find((x) => String(x.id) === vendorId);
     const pr = vendors.find((x) => String(x.id) === printerId);
     if (!window.confirm(direct ? `E-mail ${ticked.length} job(s) straight to the printer ${pr?.name} (${pr?.email})?`
-      : `E-mail ${ticked.length} job(s) to ${v?.name} (${v?.email})?\nPrinter: ${pr?.name}`)) return;
+      : `E-mail ${ticked.length} job(s) to ${v?.name} (${v?.email})?\nPrinter: ${pr?.name}\nTotal plates: ${plates}`)) return;
     setBusy(true);
     try {
       // v2.105: 1. upload every file in 4 MB pieces (each piece retried up to 4 times), with progress
@@ -102,7 +104,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
       setProgress("Sending the e-mail… big files are being put on Google Drive (this can take a minute).");
       const { job_id } = await ordersService.plateSendUploaded({
         order_ids: ticked, vendor_id: direct ? 0 : Number(vendorId), printer_id: Number(printerId), note: note.trim() || null, files,
-        direct,
+        direct, plates: direct ? null : Number(plates),
       });
       const began = Date.now();
       for (;;) {
@@ -118,6 +120,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
         if (Date.now() - began > 20 * 60 * 1000) throw new Error("Still sending after 20 minutes — check the order timeline before trying again.");
       }
       setTicked([]);
+      setPlates("");
       setPicked({});
       setNote("");
       load();
@@ -224,6 +227,13 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
                 </select>
                 <span className="mt-1 block text-xs text-slate-500">Recorded in the CRM as the printing vendor; not in the e-mail. Different printers → separate sends.</span>
               </label>
+              {/* v2.112 */}
+              <label className="block text-sm">
+                <span className="mb-1 block font-medium text-slate-700">No. of plates (total for this e-mail) *</span>
+                <input type="number" min={1} max={1000} step={1} inputMode="numeric" value={plates} onChange={(e) => setPlates(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="e.g. 8" />
+                <span className="mt-1 block text-xs text-slate-500">For the internal record and the Plates report — not in the e-mail.</span>
+              </label>
             </div>
             )}
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000}
@@ -233,7 +243,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
               Sent from the company Gmail. Files that don&apos;t fit Gmail&apos;s 25 MB limit go to the company Google Drive and
               the e-mail carries their link. CDR files are not saved in the CRM. Big files upload in pieces with a progress bar; up to 500 MB per file.
             </p>
-            <Button loading={busy} onClick={() => void send()} disabled={!ticked.length}>
+            <Button loading={busy} onClick={() => void send()} disabled={!ticked.length || (!direct && !(Number(plates) >= 1))}>
               <Send className="mr-1 h-4 w-4" aria-hidden /> {direct ? "Send to printer" : "Send to plate vendor"}
             </Button>
           </Card>

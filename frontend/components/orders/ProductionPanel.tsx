@@ -116,6 +116,7 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
   const [vendor, setVendor] = useState(data.plate.vendor_id ? String(data.plate.vendor_id) : "");
   const [sentOn, setSentOn] = useState(data.plate.vendor_sent_on ?? todayIso()); // v2.32
   const [remarks, setRemarks] = useState("");
+  const [plates, setPlates] = useState(""); // v2.112: no. of plates when marked sent by hand
   const [busy, setBusy] = useState("");
   const [error, setError] = useState<string | null>(null);
   const base = (usePathname() ?? "").startsWith("/admin") ? "/admin" : "/employee"; // v2.78
@@ -126,8 +127,9 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
     setBusy(status);
     setError(null);
     try {
+      if (status === "sent" && !(Number(plates) >= 1)) throw new Error("Enter the number of plates.");
       onDone(await ordersService.setPlate(order.id, status, vendor ? Number(vendor) : null, remarks.trim(),
-        vendor && status !== "pending" ? sentOn : null));
+        vendor && status !== "pending" ? sentOn : null, status === "sent" ? Number(plates) : null));
       setRemarks("");
     } catch (e) {
       setError(errorMessage(e));
@@ -147,6 +149,7 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
       <dl className="mb-3 grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
         {data.plate.vendor_name && <Item k="Plate vendor" v={data.plate.vendor_name} />}
         {data.plate.vendor_sent_on && <Item k="Sent to plate vendor on" v={formatDate(data.plate.vendor_sent_on)} />}
+        {data.plate.plates ? <Item k="No. of plates" v={String(data.plate.plates)} /> : null}
         {data.plate.started_at && <Item k="Started" v={formatDateTime(data.plate.started_at)} />}
         {data.plate.sent_at && <Item k="Plate sent" v={formatDateTime(data.plate.sent_at)} />}
         {data.plate.by && <Item k="Updated by" v={data.plate.by.full_name} />}
@@ -214,6 +217,10 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
               onChange={(e) => setSentOn(e.target.value)} hint="Today by default. For an old job, choose the day it actually went to the vendor." />
           )}
           <TextAreaField label="Remarks" name="plate-remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} maxLength={2000} rows={2} />
+          {current !== "sent" && (
+            <Field label="No. of plates (needed to mark the plate sent)" name="plate-count" type="number" min={1} max={1000} step={1}
+              inputMode="numeric" value={plates} onChange={(e) => setPlates(e.target.value)} hint="For the internal record and the Plates report." />
+          )}
           <div className="flex flex-wrap justify-end gap-2">
             {current === "in_process" && vendor && sentOn !== (data.plate.vendor_sent_on ?? "") && (
               <Button variant="secondary" loading={busy === "in_process"} disabled={!!busy} onClick={() => go("in_process")}>Save sent date</Button>

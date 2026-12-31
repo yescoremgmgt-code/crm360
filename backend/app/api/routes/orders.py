@@ -1035,11 +1035,17 @@ def _production(db, user: User, o: SalesOrder) -> ProductionOverview:
         plate=PlateOut(status=o.plate_status, status_label=prod.PLATE_STATUSES.get(o.plate_status or "pending", "Pending"),
                        vendor_id=o.plate_vendor_id, vendor_name=o.plate_vendor_name, started_at=o.plate_started_at,
                        sent_at=o.plate_sent_at, remarks=o.plate_remarks, by=_brief(o.plate_by),
-                       vendor_sent_on=o.plate_vendor_sent_on),
+                       vendor_sent_on=o.plate_vendor_sent_on, plates=_plates_of(db, o)),
         plate_statuses=[StatusOption(key=k, label=v) for k, v in prod.PLATE_STATUSES.items()],
         processes=out, started_at=o.production_started_at, completed_at=o.production_completed_at,
         can_resend_plate=prod.can_resend_plate(db, user, o),  # v2.107
     )
+
+
+def _plates_of(db, o):  # v2.112
+    from app.services.plate_records import for_order
+
+    return for_order(db, o)
 
 
 @router.get("/orders/{order_id}/production", response_model=ProductionOverview)
@@ -1052,9 +1058,34 @@ def production_overview(order_id: int, user: CurrentUser, db: DbDep):
 def set_plate(order_id: int, payload: PlateIn, request: Request, user: CurrentUser, db: DbDep):
     o = svc.get_order(db, user, order_id)
     prod.set_plate(db, user, o, status=payload.status, vendor_id=payload.vendor_id, remarks=payload.remarks,
-                   ip=client_ip(request), vendor_sent_on=payload.vendor_sent_on)
+                   ip=client_ip(request), vendor_sent_on=payload.vendor_sent_on, plates=payload.plates)
     db.commit()
     return _out(db, user, o)
+
+
+@router.get("/plate/report")
+def plate_report(user: CurrentUser, db: DbDep, start: date | None = None, end: date | None = None) -> dict:
+    """v2.112: plates made per plate vendor for a period (from the plate e-mails and plates marked sent by hand)."""
+    from app.services import plate_records
+
+    from app.services.tasks import today as _today
+
+    end = end or _today()
+    start = start or end.replace(day=1)
+    return plate_records.report(db, user, start, end)
+
+
+class PlatesFixIn(BaseModel):  # v2.112
+    plates: int = Field(ge=1, le=1000)
+
+
+@router.put("/plate/sends/{send_id}")
+def plate_send_fix(send_id: int, payload: PlatesFixIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    from app.services import plate_records
+
+    plate_records.edit(db, user, send_id, payload.plates, ip=client_ip(request))
+    db.commit()
+    return {"ok": True}
 
 
 @router.post("/orders/{order_id}/plate-approve", response_model=OrderOut)
@@ -1234,7 +1265,8 @@ async def plate_send_jobs(request: Request, user: CurrentUser, db: DbDep) -> dic
             except ValueError:
                 continue
     out = await plate_send.send(db, user, order_ids=ids, vendor_id=vendor_id, printer_id=printer_id,
-                                note=str(form.get("note") or "") or None, files=files, ip=client_ip(request))
+                                note=str(form.get("note") or "") or None, files=files, ip=client_ip(request),
+                                plates=int(str(form.get("plates") or "0")) or None)  # v2.112
     db.commit()
     return out
 
@@ -1250,6 +1282,7 @@ class PlateSendIn(BaseModel):
     vendor_id: int = 0  # v2.109: not used for direct print (the printer gets the e-mail)
     printer_id: int
     direct: bool = False  # v2.109
+    plates: int | None = Field(default=None, ge=1, le=1000)  # v2.112: one total for the whole e-mail
     note: str | None = Field(default=None, max_length=2000)
     files: dict[int, list[str]] = Field(default_factory=dict)
 
@@ -1278,7 +1311,7 @@ def plate_send_uploaded(payload: PlateSendIn, request: Request, user: CurrentUse
 
     return plate_send.send_uploaded(db, user, order_ids=payload.order_ids, vendor_id=payload.vendor_id,
                                     printer_id=payload.printer_id, note=payload.note, files=payload.files,
-                                    ip=client_ip(request), direct=payload.direct)
+                                    ip=client_ip(request), direct=payload.direct, plates=payload.plates)
 
 
 @router.get("/plate/send-jobs/{job_id}")

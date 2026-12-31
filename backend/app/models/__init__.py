@@ -10,6 +10,7 @@ from app.models.records import (
 )
 from app.models.task import Task, TaskAssignee, TaskMilestone, TaskResult
 from app.models.orders import (
+    PlateSend,
     OrderCall,
     OrderDesignPermission,
     OrderDesignVersion,
@@ -74,6 +75,7 @@ __all__ = [
     "BankStatement",
     "OrderFile",
     "OrderItem",
+    "PlateSend",
     "OrderItemDesign",
     "Estimate",
     "AdClient",

@@ -267,7 +267,7 @@ def blocked_by(rows: dict[str, OrderProcess], process: str) -> str | None:
 
 def set_plate(db: Session, user: User, o: SalesOrder, *, status: str, vendor_id: int | None,
               remarks: str | None, ip: str | None, vendor_sent_on: date | None = None,
-              via_email: bool = False) -> SalesOrder:
+              via_email: bool = False, plates: int | None = None) -> SalesOrder:
     perms = production_permissions(user, o)
     if not (perms["plate"] or (via_email and perms["plate_email"])):
         if o.stage == "plate" and o.stage_status in PRE_PLATE:
@@ -284,6 +284,11 @@ def set_plate(db: Session, user: User, o: SalesOrder, *, status: str, vendor_id:
     current = o.plate_status or "pending"
     if order.index(status) < order.index(current):
         raise ServiceError("The plate status can't go backwards.", field="status")
+    manual_plates = None
+    if status == "sent" and current != "sent" and not via_email:  # v2.112: plates for the internal record
+        from app.services.plate_records import clean_plates
+
+        manual_plates = clean_plates(plates)
     changes = []
     if vendor_id is not None:
         v = db.get(Vendor, vendor_id)
@@ -323,6 +328,12 @@ def set_plate(db: Session, user: User, o: SalesOrder, *, status: str, vendor_id:
         o.stage_status = status
     base._event(db, o, user, "order.plate", remarks=(remarks or "").strip() or None, changes=changes,
                 frm=before if o.stage != before[0] else None, ip=ip)
+    if manual_plates:  # v2.112
+        from app.services.plate_records import record
+
+        record(db, user, vendor=db.get(Vendor, o.plate_vendor_id) if o.plate_vendor_id else None,
+               vendor_name=o.plate_vendor_name or "—", plates=manual_plates, orders=[o], manual=True,
+               note=(remarks or "").strip()[:500] or None)
     return o
 
 
@@ -965,6 +976,9 @@ def resend_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: str
             raise ServiceError(f"{x.order_code}: {why}")
         xev = _last_plate_email(db, x)
         printer = ((xev.details or {}).get("printer") if xev else None)
+        from app.services.plate_records import mark_failed
+
+        mark_failed(db, (xev.details or {}).get("gmail_id") if xev else None, x.id)  # v2.112: plates entered again
         for pr in processes(db, x):  # undo the printer the e-mail filled in (only while nothing started)
             if pr.process == "printing" and pr.status == "pending" and printer and pr.vendor_name == printer:
                 pr.vendor_id = pr.vendor_name = pr.vendor_contact = None

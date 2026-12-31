@@ -516,6 +516,7 @@ class PlateIn(BaseModel):
     vendor_id: int | None = None
     vendor_sent_on: date | None = None  # v2.32
     remarks: str | None = Field(default=None, max_length=2000)
+    plates: int | None = Field(default=None, ge=1, le=1000)  # v2.112: no. of plates when marked sent by hand
 
 
 class ProcessIn(BaseModel):
@@ -585,6 +586,7 @@ class PlateOut(BaseModel):
     remarks: str | None
     by: UserBrief | None
     vendor_sent_on: date | None = None  # v2.32: the day it went to the plate vendor
+    plates: int | None = None  # v2.112: no. of plates (of the e-mail / manual entry it went in)
 
 
 class ProductionOverview(BaseModel):

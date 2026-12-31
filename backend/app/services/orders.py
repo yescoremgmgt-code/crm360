@@ -196,6 +196,7 @@ ACTION_LABELS: dict[str, str] = {
     "order.needs_plate": "Back to Plates (plate needed)",
     "order.print_grouped": "Grouped as one print job",
     "order.print_ungrouped": "Removed from the print group",
+    "order.plates_corrected": "Number of plates corrected",  # v2.112
     "order.plate_sent_back": "Sent back to sales review before plate",  # v2.66
     "order.pay_later_off": "Credit order switched off",
     "order.stage_set": "Stage set directly",  # v2.43

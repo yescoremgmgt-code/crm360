@@ -18,6 +18,7 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, CHAR, JSONB
+from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, created_at_col, pk, updated_at_col
@@ -576,4 +577,23 @@ class OrderItemDesign(Base):
     pending_version_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("order_design_versions.id", ondelete="SET NULL"))
     approved_version_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("order_design_versions.id", ondelete="SET NULL"))
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = updated_at_col()
+
+
+class PlateSend(Base):
+    """v2.112: plates made — one row per plate e-mail (one total for the whole e-mail) or plate marked sent by hand."""
+    __tablename__ = "plate_sends"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=text("now()"))
+    sent_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    vendor_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("vendors.id", ondelete="SET NULL"))
+    vendor_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    plates: Mapped[int] = mapped_column(Integer, nullable=False)
+    order_ids: Mapped[list[int]] = mapped_column(PG_ARRAY(BigInteger), nullable=False, default=list)
+    order_codes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    gmail_id: Mapped[str | None] = mapped_column(String(100))
+    failed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    note: Mapped[str | None] = mapped_column(Text)
     updated_at: Mapped[datetime] = updated_at_col()
