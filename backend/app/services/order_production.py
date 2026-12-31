@@ -326,6 +326,31 @@ def set_plate(db: Session, user: User, o: SalesOrder, *, status: str, vendor_id:
     return o
 
 
+def direct_print_sent(db: Session, user: User, o: SalesOrder, *, printer: Vendor, remarks: str,
+                      ip: str | None) -> SalesOrder:
+    """v2.109: a no-plate job was e-mailed straight to the printer — production starts with that printer."""
+    from app.services import order_payments as pay
+
+    pay.require_verified_second(db, o)  # same rule as sending a plate
+    now = utcnow()
+    before = (o.stage, o.stage_status)
+    o.plate_status = "sent"
+    o.plate_by_id = user.id
+    o.plate_remarks = remarks
+    o.plate_vendor_id = o.plate_vendor_name = None
+    o.plate_vendor_sent_on = base_today()
+    o.plate_started_at = o.plate_started_at or now
+    o.plate_sent_at = now
+    _start_production(db, user, o)
+    pr = _by_key(processes(db, o)).get("printing")
+    if pr is not None and pr.vendor_id is None:
+        pr.vendor_id, pr.vendor_name = printer.id, printer.name
+        pr.vendor_contact = " · ".join(x for x in (printer.contact_person, printer.phone) if x) or None
+    base._event(db, o, user, "order.plate", remarks=remarks, frm=before, ip=ip,
+                changes=[{"field": "plate_status", "label": "Plate", "old": None, "new": "No plate — sent to the printer"}])
+    return o
+
+
 def _start_production(db: Session, user: User, o: SalesOrder, *, notify: bool = True) -> None:
     o.stage, o.stage_status = "production", "in_progress"
     o.production_started_at = utcnow()
@@ -350,7 +375,8 @@ def _start_production(db: Session, user: User, o: SalesOrder, *, notify: bool = 
         return
     people = base.people_with_role(db, "printing") + base.people_with_role(db, "paper")
     base._notify(db, people, type="order.production",
-                 title=f"Plate sent — printing can start: {o.order_code}",
+                 title=(f"Sent to the printer (no plate) — printing can start: {o.order_code}" if o.no_plate
+                        else f"Plate sent — printing can start: {o.order_code}"),
                  body=f"{o.product} × {o.quantity} {o.unit} for {o.customer_name}", order=o, actor=user)
 
 
@@ -688,7 +714,7 @@ def approve_plate(db: Session, user: User, o: SalesOrder, remarks: str | None, *
     from app.services import plate_team
 
     # v2.100.1: the paired order is approved with it only when it shares the same uploaded proof (Final review)
-    for x in [o] + [p for p in [plate_team.partner(db, o)] if p is not None and p.stage_status == FINAL_REVIEW]:
+    for x in [o] + [p for p in plate_team.mates(db, o) if p.stage_status == FINAL_REVIEW]:  # v2.109: + print group
         before = (x.stage, x.stage_status)
         x.stage_status = READY_TO_SEND  # v2.76: into "Ready to send plate"; v2.97: a linked pair together
         base._event(db, x, user, "order.plate_approved", remarks=(remarks or "").strip() or None, frm=before, ip=ip)
@@ -726,11 +752,12 @@ async def upload_final_copy(db: Session, user: User, o: SalesOrder, uploads: lis
                 details={"files": names}, frm=before if before[1] != FINAL_REVIEW else None, ip=ip)
     from app.services import plate_team
 
-    p = plate_team.partner(db, o)  # v2.97: one plate proof for the linked pair
-    if p is not None and p.stage_status in (FINAL_NEEDED, FINAL_REVIEW):
+    for p in plate_team.mates(db, o):  # v2.97: one plate proof for the linked pair; v2.109: + print group
+        if p.stage_status not in (FINAL_NEEDED, FINAL_REVIEW):
+            continue
         pb = (p.stage, p.stage_status)
         p.stage_status = FINAL_REVIEW
-        base._event(db, p, user, "order.final_copy_uploaded", remarks=f"Same plate proof as {o.order_code}",
+        base._event(db, p, user, "order.final_copy_uploaded", remarks=f"Same final copy as {o.order_code}",
                     details={"files": names, "shared_with": o.order_code}, frm=pb if pb[1] != FINAL_REVIEW else None, ip=ip)
     base._notify(db, plate_reviewers(db), type="order.plate",
                  title=f"Approve the final copy — {o.order_code}: {o.customer_name}",
@@ -774,15 +801,18 @@ def final_copies_waiting(db: Session, user: User) -> list[dict]:
         p = by_id.get(o.plate_pair_id) if o.plate_pair_id else None  # v2.97: a linked pair is one item
         if p is not None and p.plate_pair_id != o.id:
             p = None
-        done |= {o.id} | ({p.id} if p else set())
-        t = since.get(o.id) or o.stage_entered_at or now
         both = [o] + ([p] if p else [])
+        if o.print_group_id:  # v2.109: a print group is one item
+            both = [x for x in orders if x.print_group_id == o.print_group_id]
+        done |= {x.id for x in both}
+        t = since.get(o.id) or o.stage_entered_at or now
         out.append({"order_id": o.id, "order_code": " + ".join(x.order_code for x in both),
-                    "customer": " + ".join(x.customer_name for x in both),
+                    "customer": " + ".join(dict.fromkeys(x.customer_name for x in both)),
                     "product": " + ".join(x.product for x in both), "quantity": o.quantity, "unit": o.unit,
                     "designer": names.get(owner(o)) or "-",
                     "since": t.isoformat(), "waiting_minutes": max(0, int((now - t).total_seconds() // 60)),
-                    "images": imgs.get(o.id, []) + (imgs.get(p.id, []) if p else []), "link": f"/{area}/orders/{o.id}"})
+                    "images": [im for x in both for im in imgs.get(x.id, [])], "link": f"/{area}/orders/{o.id}",
+                    "direct_print": bool(o.no_plate)})
     out.sort(key=lambda x: x["since"])
     return out
 
@@ -812,16 +842,17 @@ def remove_final_copy(db: Session, user: User, o: SalesOrder, file_id: int, reas
     db.flush()
     from app.services import plate_team
 
-    p = plate_team.partner(db, o)
+    ms = plate_team.mates(db, o)  # v2.109: pair or print group
     left = db.scalar(select(func.count()).select_from(OrderFile).where(
-        OrderFile.order_id.in_([o.id] + ([p.id] if p else [])), OrderFile.category == "final_copy",
+        OrderFile.order_id.in_([o.id] + [p.id for p in ms]), OrderFile.category == "final_copy",
         OrderFile.deleted_at.is_(None))) or 0
     before = (o.stage, o.stage_status)
     was_review = o.stage_status == FINAL_REVIEW
     if was_review and left == 0:
         o.stage_status = FINAL_NEEDED  # nothing left to approve
-        if p is not None and p.stage_status == FINAL_REVIEW:
-            p.stage_status = FINAL_NEEDED
+        for p in ms:
+            if p.stage_status == FINAL_REVIEW:
+                p.stage_status = FINAL_NEEDED
     base._event(db, o, user, "order.final_copy_removed", remarks=reason,
                 details={"file": f.original_filename, "images_left": left},
                 frm=before if o.stage_status != before[1] else None, ip=ip)
@@ -847,8 +878,9 @@ def send_back_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: 
 
         o.stage_status = FINAL_NEEDED
         base._event(db, o, user, "order.final_copy_sent_back", remarks=reason, frm=before, ip=ip)
-        p = plate_team.partner(db, o)
-        if p is not None and p.stage_status == FINAL_REVIEW:
+        for p in plate_team.mates(db, o):  # v2.109: pair or print group
+            if p.stage_status != FINAL_REVIEW:
+                continue
             pb = (p.stage, p.stage_status)
             p.stage_status = FINAL_NEEDED
             base._event(db, p, user, "order.final_copy_sent_back", remarks=reason, frm=pb, ip=ip)
@@ -909,8 +941,16 @@ def resend_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: str
 
     todo = [o]
     ev = _last_plate_email(db, o)
-    p = plate_team.partner(db, o)  # the linked order on the same plate comes back with it if it went in that e-mail
-    if p is not None and p.stage == "production" and _resend_blocker(db, p) is None:
+    # the linked order / print group that went in the same e-mail comes back with it
+    others = []
+    if o.plate_pair_id:
+        others.append(db.get(SalesOrder, o.plate_pair_id))
+    if o.print_group_id:
+        others += list(db.scalars(select(SalesOrder).where(SalesOrder.print_group_id == o.print_group_id,
+                                                           SalesOrder.id != o.id)))
+    for p in others:
+        if p is None or p.stage != "production" or _resend_blocker(db, p) is not None:
+            continue
         pev = _last_plate_email(db, p)
         if ev is not None and pev is not None and (pev.details or {}).get("gmail_id") == (ev.details or {}).get("gmail_id"):
             todo.append(p)

@@ -24,15 +24,20 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
   const [err, setErr] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [progress, setProgress] = useState<string | null>(null); // v2.105
+  // v2.109: "Direct to printer" — no-plate jobs, the e-mail goes to the printer
+  const [direct, setDirect] = useState(false);
+  useEffect(() => {
+    if (new URLSearchParams(window.location.search).get("direct") === "1") setDirect(true);
+  }, []);
 
   const load = useCallback(() => {
-    ordersService.plateReady().then((js) => {
+    ordersService.plateReady(direct).then((js) => {
       setJobs(js);
       // v2.78: opened from an order's "Send plate by e-mail" — tick that job
       const want = Number(new URLSearchParams(window.location.search).get("order"));
       if (want && js.some((j) => j.id === want)) setTicked((t) => (t.includes(want) ? t : [...t, want]));
     }).catch((e) => setErr(errorMessage(e)));
-  }, []);
+  }, [direct]);
   useEffect(() => {
     load();
     vendorsService.list().then((v) => setVendors(v.filter((x) => x.is_active).sort((a, b) => a.name.localeCompare(b.name))))
@@ -45,21 +50,25 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
   const total = useMemo(() => ticked.reduce((a, id) => a + (picked[id] ?? []).reduce((b, f) => b + f.size, 0), 0), [ticked, picked]);
   // v2.97: a linked pair shares one CDR — enough when its partner is ticked with a file
   const pairOf = (id: number) => jobs?.find((j) => j.id === id)?.pair_id ?? null;
+  const groupOf = (id: number) => jobs?.find((j) => j.id === id)?.group_id ?? null; // v2.109: one file per print group
+  const groupHasFile = (id: number) => !!groupOf(id) && ticked.some((x) => x !== id && groupOf(x) === groupOf(id) && (picked[x] ?? []).length);
   const missing = ticked.filter((id) => !(picked[id] ?? []).length
-    && !(pairOf(id) && ticked.includes(pairOf(id)!) && (picked[pairOf(id)!] ?? []).length));
+    && !(pairOf(id) && ticked.includes(pairOf(id)!) && (picked[pairOf(id)!] ?? []).length) && !groupHasFile(id));
+  const printersWithEmail = printers.filter((v) => !!v.email);
   const toggle = (id: number) => setTicked((t) => (t.includes(id) ? t.filter((x) => x !== id) : [...t, id]));
 
   async function send() {
     setErr(null);
     setDone(null);
     if (!ticked.length) { setErr("Tick at least one job."); return; }
-    if (missing.length) { setErr("Attach the CDR file for every ticked job."); return; }
-    if (!vendorId) { setErr("Choose the plate vendor."); return; }
+    if (missing.length) { setErr(`Attach the ${direct ? "print" : "CDR"} file for every ticked job.`); return; }
+    if (!direct && !vendorId) { setErr("Choose the plate vendor."); return; }
     if (!printerId) { setErr("Choose the printer."); return; }
     if (ticked.some((id) => (picked[id] ?? []).some((f) => f.size > 500 * 1024 * 1024))) { setErr("A file is over 500 MB — share it by Drive instead."); return; }
     const v = vendors.find((x) => String(x.id) === vendorId);
     const pr = vendors.find((x) => String(x.id) === printerId);
-    if (!window.confirm(`E-mail ${ticked.length} job(s) to ${v?.name} (${v?.email})?\nPrinter: ${pr?.name}`)) return;
+    if (!window.confirm(direct ? `E-mail ${ticked.length} job(s) straight to the printer ${pr?.name} (${pr?.email})?`
+      : `E-mail ${ticked.length} job(s) to ${v?.name} (${v?.email})?\nPrinter: ${pr?.name}`)) return;
     setBusy(true);
     try {
       // v2.105: 1. upload every file in 4 MB pieces (each piece retried up to 4 times), with progress
@@ -92,7 +101,8 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
       // 2. send in the background (big files go to Google Drive), check every 2 seconds
       setProgress("Sending the e-mail… big files are being put on Google Drive (this can take a minute).");
       const { job_id } = await ordersService.plateSendUploaded({
-        order_ids: ticked, vendor_id: Number(vendorId), printer_id: Number(printerId), note: note.trim() || null, files,
+        order_ids: ticked, vendor_id: direct ? 0 : Number(vendorId), printer_id: Number(printerId), note: note.trim() || null, files,
+        direct,
       });
       const began = Date.now();
       for (;;) {
@@ -122,7 +132,16 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
 
   return (
     <>
-      <PageHeader title="Ready to send plate" subtitle="Final copies approved by Lallan Sir. Tick the jobs, attach their CDR files, choose the plate vendor and the printer, and send." />
+      <PageHeader title="Ready to send plate" subtitle={direct
+        ? "No-plate jobs whose final copy Lallan Sir approved. Tick the jobs, attach their print files, choose the printer and send — the e-mail goes straight to the printer."
+        : "Final copies approved by Lallan Sir. Tick the jobs, attach their CDR files, choose the plate vendor and the printer, and send."} />
+      <div className="mb-3 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-sm" role="tablist" aria-label="Send to">
+        {([[false, "Plate vendor"], [true, "Direct to printer (no plate)"]] as const).map(([d, l]) => (
+          <button key={String(d)} type="button" role="tab" aria-selected={direct === d}
+            onClick={() => { setDirect(d); setTicked([]); setPicked({}); setJobs(null); setErr(null); setDone(null); }}
+            className={cx("rounded-md px-3 py-1.5 font-medium", direct === d ? (d ? "bg-teal-700 text-white" : "bg-navy-900 text-white") : "text-slate-600 hover:bg-slate-50")}>{l}</button>
+        ))}
+      </div>
       {err && <div className="mb-3"><Alert>{err}</Alert></div>}
       {done && <div className="mb-3"><Alert tone="green">{done}</Alert></div>}
       {progress && <div className="mb-3"><Alert tone="amber">{progress}</Alert></div>}
@@ -145,12 +164,13 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
                       </div>
                       <ul className="mt-0.5 text-xs text-slate-600">{j.products.map((p, i) => <li key={i}>{p}</li>)}</ul>
                       {j.pair_id && <p className="mt-0.5 text-[11px] font-semibold text-indigo-700">One plate with {jobs?.find((x) => x.id === j.pair_id)?.order_code ?? "its linked order"} — one CDR is enough for both</p>}
+                      {j.group_id && <p className="mt-0.5 text-[11px] font-semibold text-teal-700">One print job with {jobs?.filter((x) => x.group_id === j.group_id && x.id !== j.id).map((x) => x.order_code).join(", ") || "its group"} — one file set is enough for the group</p>}
                     </div>
                     {on && (
                       <label className={cx("flex cursor-pointer items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs",
                         files.length ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-amber-300 bg-amber-50 text-amber-800")}>
                         <Paperclip className="h-3.5 w-3.5" aria-hidden />
-                        {files.length ? `${files.length} file(s) · ${mb(files.reduce((a, f) => a + f.size, 0))}` : "Attach CDR"}
+                        {files.length ? `${files.length} file(s) · ${mb(files.reduce((a, f) => a + f.size, 0))}` : direct ? "Attach print file" : "Attach CDR"}
                         <input type="file" multiple className="hidden"
                           onChange={(e) => setPicked((p) => ({ ...p, [j.id]: Array.from(e.target.files ?? []) }))} />
                       </label>
@@ -168,6 +188,21 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
                 <RefreshCw className="h-3.5 w-3.5" /> Refresh
               </button>
             </div>
+            {direct ? (
+              <label className="block text-sm">
+                <span className="mb-1 block font-medium text-slate-700">Printer (gets the e-mail)</span>
+                <select value={printerId} onChange={(e) => setPrinterId(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm">
+                  <option value="">Choose…</option>
+                  {printersWithEmail.map((v) => <option key={v.id} value={v.id}>{v.name} — {v.email}</option>)}
+                </select>
+                {printers.length > printersWithEmail.length && (
+                  <span className="mt-1 block text-xs text-slate-500">
+                    {printers.length - printersWithEmail.length} printer(s) have no e-mail and are hidden — add it in Vendors.
+                  </span>
+                )}
+                <span className="mt-1 block text-xs text-slate-500">After sending, each job goes to Production with no plate, and this printer is set for printing.</span>
+              </label>
+            ) : (
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-sm">
                 <span className="mb-1 block font-medium text-slate-700">Plate vendor (gets the e-mail)</span>
@@ -190,6 +225,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
                 <span className="mt-1 block text-xs text-slate-500">Recorded in the CRM as the printing vendor; not in the e-mail. Different printers → separate sends.</span>
               </label>
             </div>
+            )}
             <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={1000}
               placeholder="Note for the printer (optional)" className="w-full rounded-lg border border-slate-300 p-2 text-sm" />
             <p className="flex items-start gap-1.5 text-xs text-slate-500">
@@ -198,7 +234,7 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
               the e-mail carries their link. CDR files are not saved in the CRM. Big files upload in pieces with a progress bar; up to 500 MB per file.
             </p>
             <Button loading={busy} onClick={() => void send()} disabled={!ticked.length}>
-              <Send className="mr-1 h-4 w-4" aria-hidden /> Send to plate vendor
+              <Send className="mr-1 h-4 w-4" aria-hidden /> {direct ? "Send to printer" : "Send to plate vendor"}
             </Button>
           </Card>
         </>

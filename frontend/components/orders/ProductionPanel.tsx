@@ -189,10 +189,11 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
       {/* v2.78: plates go out by e-mail; the manual form below is only for the Boss and Lallan Sir */}
       {order.can.plate_email && (
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
-          <span className="text-sm text-emerald-900">Final copy approved — send the CDR to the plate vendor by e-mail.</span>
-          <Link href={`${base}/plate-ready?order=${order.id}`}
+          <span className="text-sm text-emerald-900">{order.no_plate ? "Final copy approved — no plate: send the print file to the printer by e-mail."
+            : "Final copy approved — send the CDR to the plate vendor by e-mail."}</span>
+          <Link href={`${base}/plate-ready?order=${order.id}${order.no_plate ? "&direct=1" : ""}`}
             className="inline-flex items-center gap-1.5 rounded-lg bg-navy-700 px-3 py-2 text-sm font-medium text-white hover:bg-navy-800">
-            <Send className="h-4 w-4" aria-hidden /> Send plate by e-mail
+            <Send className="h-4 w-4" aria-hidden /> {order.no_plate ? "Send to printer by e-mail" : "Send plate by e-mail"}
           </Link>
         </div>
       )}

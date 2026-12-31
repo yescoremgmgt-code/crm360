@@ -119,6 +119,7 @@ def _out(db, user: User, o: SalesOrder) -> OrderOut:
     from app.services import order_parts as _parts
 
     extra["parts_info"] = _parts.info(db, o)  # v2.108
+    extra["no_plate"] = bool(o.no_plate)  # v2.109
     # v2.54.2: order_type comes from _list_item (sending it twice broke every order page)
     if o.repeat_of_id:
         _r = db.get(SalesOrder, o.repeat_of_id)
@@ -1163,11 +1164,52 @@ def plate_awaiting(user: CurrentUser, db: DbDep) -> list[dict]:
 
 
 @router.get("/plate/ready")
-def plate_ready(user: CurrentUser, db: DbDep) -> list[dict]:
-    """v2.76: the Designer In-charge's "Ready to send plate" list."""
+def plate_ready(user: CurrentUser, db: DbDep, direct: bool = False) -> list[dict]:
+    """v2.76: the Designer In-charge's "Ready to send plate" list. v2.109: ?direct=1 — no-plate jobs for the printer."""
     from app.services import plate_send
 
-    return [plate_send.ready_out(o) for o in plate_send.ready_orders(db, user)]
+    return [plate_send.ready_out(o) for o in plate_send.ready_orders(db, user, direct=direct)]
+
+
+class NoPlateIn(BaseModel):  # v2.109
+    on: bool
+
+
+@router.post("/orders/{order_id}/plate/no-plate", response_model=OrderOut)
+def plate_no_plate(order_id: int, payload: NoPlateIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.109: move a job to the No plates board (direct print) or back to Plates."""
+    from app.services import direct_print
+
+    o = svc.get_order(db, user, order_id)
+    direct_print.mark(db, user, o, payload.on, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
+
+
+class PrintGroupIn(BaseModel):  # v2.109
+    order_ids: list[int] = Field(min_length=2, max_length=20)
+
+
+@router.post("/plate/group")
+def plate_group(payload: PrintGroupIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    """v2.109: several no-plate jobs as ONE print job (one final copy, one approval, one e-mail)."""
+    from app.services import direct_print
+
+    for oid in payload.order_ids:
+        svc.get_order(db, user, oid)  # may see every one
+    rows = direct_print.group(db, user, payload.order_ids, ip=client_ip(request))
+    db.commit()
+    return {"grouped": [o.order_code for o in rows]}
+
+
+@router.post("/orders/{order_id}/plate/ungroup", response_model=OrderOut)
+def plate_ungroup(order_id: int, request: Request, user: CurrentUser, db: DbDep):
+    from app.services import direct_print
+
+    o = svc.get_order(db, user, order_id)
+    direct_print.ungroup(db, user, o, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
 
 
 @router.post("/plate/send")
@@ -1205,8 +1247,9 @@ class PlateUploadIn(BaseModel):
 
 class PlateSendIn(BaseModel):
     order_ids: list[int] = Field(min_length=1, max_length=50)
-    vendor_id: int
+    vendor_id: int = 0  # v2.109: not used for direct print (the printer gets the e-mail)
     printer_id: int
+    direct: bool = False  # v2.109
     note: str | None = Field(default=None, max_length=2000)
     files: dict[int, list[str]] = Field(default_factory=dict)
 
@@ -1235,7 +1278,7 @@ def plate_send_uploaded(payload: PlateSendIn, request: Request, user: CurrentUse
 
     return plate_send.send_uploaded(db, user, order_ids=payload.order_ids, vendor_id=payload.vendor_id,
                                     printer_id=payload.printer_id, note=payload.note, files=payload.files,
-                                    ip=client_ip(request))
+                                    ip=client_ip(request), direct=payload.direct)
 
 
 @router.get("/plate/send-jobs/{job_id}")

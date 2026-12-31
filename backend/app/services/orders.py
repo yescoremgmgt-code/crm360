@@ -192,6 +192,10 @@ ACTION_LABELS: dict[str, str] = {
     "order.part_packed": "Packed — waits with the main order for dispatch",
     "order.part_followed": "Moved with the main order",
     "order.plate_split": "Split into one plate card per product",  # v2.108.1
+    "order.no_plate": "No plate — direct print (moved to the No plates board)",  # v2.109
+    "order.needs_plate": "Back to Plates (plate needed)",
+    "order.print_grouped": "Grouped as one print job",
+    "order.print_ungrouped": "Removed from the print group",
     "order.plate_sent_back": "Sent back to sales review before plate",  # v2.66
     "order.pay_later_off": "Credit order switched off",
     "order.stage_set": "Stage set directly",  # v2.43

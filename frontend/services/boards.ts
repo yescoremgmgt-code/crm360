@@ -13,6 +13,10 @@ export interface PlateCard {
   products: number; proofs: number; left_to_pair: number;
   edited: boolean; edit_changes: { label: string | null; old: string | null; new: string | null; by: string; at: string }[];
   can_manage: boolean;
+  // v2.109: no plate (direct print) and print groups
+  no_plate?: boolean;
+  can_mark?: boolean;
+  group?: { lead_id: number; members: { id: number; order_code: string; customer_name: string; product: string; quantity: number; unit: string }[] } | null;
 }
 export interface PlatesBoard {
   today: string; mine: boolean; total: number;

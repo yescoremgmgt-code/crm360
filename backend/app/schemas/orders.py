@@ -290,6 +290,7 @@ class OrderListItem(BaseModel):
 class OrderOut(OrderListItem):
     plate_info: dict | None = None  # v2.97: plate designer, paired order, edits after design approval
     parts_info: dict | None = None  # v2.108: main order and its parts (product-wise work)
+    no_plate: bool = False  # v2.109: direct print (no plate)
     customer_alt_phone: str | None
     customer_email: str | None
     billing_address: str | None

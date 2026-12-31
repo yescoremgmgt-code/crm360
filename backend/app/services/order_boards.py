@@ -361,6 +361,9 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
     names = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_(owners)))} if orders else {}
     by_code = {o.id: o for o in orders}
     labels = dict(PLATE_STEPS)
+    from app.services.direct_print import can_mark
+
+    mark_ok = can_mark(user)
     cards = []
     for o in orders:
         fc = last_fc.get(o.id)
@@ -371,7 +374,8 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
             "final_needed": f"Designer: {dname or '—'}",
             "sent_back": f"Designer: {dname or '—'} (to fix)",
             "with_lallan": f"Waiting for {lallan}",
-            "ready_to_send": "Designer In-charge: send the plate e-mail",
+            "ready_to_send": ("Send to the printer (no plate)" if o.no_plate
+                              else "Designer In-charge: send the plate e-mail"),
             "in_process": f"Plate vendor: {o.plate_vendor_name or '—'}",
             "plate_sent": "Plate sent — moving to production",
         }[step]
@@ -382,6 +386,9 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
             pp = None
         if f is None and pp is not None:
             f = finals.get(pp.id)  # v2.97: the linked order's shared final copy
+        grp = [x for x in orders if o.print_group_id and x.print_group_id == o.print_group_id]  # v2.109
+        if f is None:
+            f = next((finals[x.id] for x in grp if x.id in finals), None)
         n_items = len(items_of(o)) or 1
         edited = bool(o.plate_edit_changes) and o.plate_edit_ack_at is None
         cards.append({
@@ -401,6 +408,12 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
             "final_file_type": f.content_type if f else None,
             "can_upload": bool(perms.get("final_copy_upload")), "can_approve": bool(perms.get("plate_approve")),
             "can_email": bool(perms.get("plate_email")),
+            # v2.109: no plate (direct print) and print groups
+            "no_plate": bool(o.no_plate), "can_mark": mark_ok,
+            "group": ({"lead_id": o.print_group_id,
+                       "members": [{"id": x.id, "order_code": x.order_code, "customer_name": x.customer_name,
+                                    "product": job_product(x), "quantity": job_quantity(x), "unit": x.unit} for x in grp]}
+                      if grp else None),
         })
     by: dict[int | None, list[dict]] = {}
     for c in cards:

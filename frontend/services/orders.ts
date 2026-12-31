@@ -205,6 +205,7 @@ export interface Order extends OrderListItem, DetailFields {
   inactive_info?: InactiveInfo | null; // v2.51
   plate_info?: PlateInfo | null; // v2.97
   parts_info?: PartsInfo | null; // v2.108
+  no_plate?: boolean; // v2.109: direct print
   order_type?: "printing" | "digital"; // v2.54
   repeat_of?: { id: number; order_code: string } | null; // v2.54
   reviewed_by: UserBrief | null;
@@ -401,7 +402,8 @@ export interface OrderEvent {
 
 /** v2.76: a job in "Ready to send plate". */
 export type PlateReadyJob = { id: number; order_code: string; customer_name: string; customer_company: string | null;
-  products: string[]; approved_at: string | null; pair_id?: number | null; plate_designer_id?: number | null };
+  products: string[]; approved_at: string | null; pair_id?: number | null; plate_designer_id?: number | null;
+  group_id?: number | null; no_plate?: boolean }; // v2.109
 
 export interface OrderFile {
   id: number;
@@ -562,11 +564,14 @@ export const ordersService = {
     if (remarks) form.append("remarks", remarks);
     return apiUpload<Order>(`/orders/${id}/final-copy`, form);
   },
-  plateReady: () => api<PlateReadyJob[]>("/plate/ready"),
+  plateReady: (direct = false) => api<PlateReadyJob[]>(`/plate/ready${direct ? "?direct=1" : ""}`),
+  plateNoPlate: (id: number, on: boolean) => api<Order>(`/orders/${id}/plate/no-plate`, { method: "POST", body: { on } }), // v2.109
+  plateGroup: (orderIds: number[]) => api<{ grouped: string[] }>("/plate/group", { method: "POST", body: { order_ids: orderIds } }),
+  plateUngroup: (id: number) => api<Order>(`/orders/${id}/plate/ungroup`, { method: "POST" }),
   // v2.105: big CDR files — pieces, then a background send
   plateUploadStart: (name: string, size: number) => api<{ id: string; chunk: number }>("/plate/uploads", { method: "POST", body: { name, size } }),
   plateUploadChunk: (id: string, offset: number, piece: Blob) => apiPutBytes<{ received: number }>(`/plate/uploads/${id}?offset=${offset}`, piece),
-  plateSendUploaded: (body: { order_ids: number[]; vendor_id: number; printer_id: number; note?: string | null; files: Record<number, string[]> }) =>
+  plateSendUploaded: (body: { order_ids: number[]; vendor_id: number; printer_id: number; note?: string | null; files: Record<number, string[]>; direct?: boolean }) =>
     api<{ job_id: string }>("/plate/send-uploaded", { method: "POST", body }),
   plateSendJob: (id: string) => api<{ status: "running" | "done" | "error"; message?: string; result?: { sent: number; to: string; printer: string; attached: number; drive_links: number } }>(`/plate/send-jobs/${id}`),
   plateSend: (form: FormData) => apiUpload<{ sent: number; to: string; printer: string; attached: number; drive_links: number }>("/plate/send", form),

@@ -299,10 +299,16 @@ type PairProps = {
   pairing: PlateCard | null;
   onPairStart: (c: PlateCard) => void;
   onPairWith: (c: PlateCard) => void;
+  // v2.109: print groups (no plate)
+  grouping?: number[] | null;
+  onGroupStart?: (c: PlateCard) => void;
+  onGroupToggle?: (c: PlateCard) => void;
 };
 
 /** A single-product order still waiting for its final copy, not paired yet, can share a plate. */
-const canPair = (c: PlateCard) => c.step === "final_needed" && !c.pair && c.products === 1;
+const canPair = (c: PlateCard) => c.step === "final_needed" && !c.pair && c.products === 1 && !c.no_plate;
+/** v2.109: a no-plate job still waiting for its final copy can join a print group. */
+const canGroup = (c: PlateCard) => !!c.no_plate && c.step === "final_needed" && !c.final_file_id;
 
 /** v2.97: move to another plate designer, unpair, confirm changes were checked. */
 function PlateTools({ c, board, onDone, pair }: { c: PlateCard; board: PlatesBoard; onDone: () => void; pair: PairProps }) {
@@ -318,11 +324,37 @@ function PlateTools({ c, board, onDone, pair }: { c: PlateCard; board: PlatesBoa
   };
   const btn = "rounded-md px-2 py-1 text-[11px] font-medium ring-1 ring-slate-200 hover:bg-slate-50 disabled:opacity-50";
   const { pairing } = pair;
+  const grouping = pair.grouping ?? null;
   const isTarget = !!pairing && pairing.order_id !== c.order_id && canPair(c);
   const isSource = pairing?.order_id === c.order_id;
+  const inGroupPick = !!grouping && (grouping.includes(c.order_id) || (c.group?.members ?? []).some((m) => grouping.includes(m.id)));
   return (
     <>
       <div className="mt-2 flex flex-wrap gap-1.5">
+        {/* v2.109: no plate (direct print) and print groups */}
+        {grouping && canGroup(c) && (
+          <button type="button" onClick={() => pair.onGroupToggle?.(c)}
+            className={cx("rounded-md px-3 py-1.5 text-xs font-semibold", inGroupPick ? "bg-teal-600 text-white" : "bg-white text-teal-700 ring-1 ring-teal-300")}>
+            {inGroupPick ? "✓ In this group" : "Add to group"}
+          </button>
+        )}
+        {c.can_mark && !pairing && !grouping && !c.no_plate && c.step === "final_needed" && !c.pair && (
+          <button type="button" className={cx(btn, "text-teal-700 ring-teal-200")} disabled={busy}
+            onClick={() => void run(() => ordersService.plateNoPlate(c.order_id, true))}>No plate – direct print</button>
+        )}
+        {c.can_mark && !grouping && c.no_plate && c.step === "final_needed" && !c.group && (
+          <button type="button" className={btn} disabled={busy}
+            onClick={() => void run(() => ordersService.plateNoPlate(c.order_id, false))}>Back to plates</button>
+        )}
+        {c.can_mark && !grouping && canGroup(c) && (
+          <button type="button" className={cx(btn, "text-teal-700 ring-teal-200")} onClick={() => pair.onGroupStart?.(c)}>
+            {c.group ? "Add jobs to group" : "Group (one print job)"}
+          </button>
+        )}
+        {c.can_mark && !grouping && c.group && c.step === "final_needed" && (
+          <button type="button" className={cx(btn, "text-red-700 ring-red-200")} disabled={busy}
+            onClick={() => void run(() => ordersService.plateUngroup(c.order_id))}>✕ Ungroup</button>
+        )}
         {c.edited && <button type="button" className={cx(btn, "bg-red-600 text-white ring-red-600 hover:bg-red-700")} disabled={busy}
           onClick={() => void run(() => ordersService.plateEditChecked(c.order_id))}>I&apos;ve checked the changes</button>}
         {c.can_manage && isTarget && (
@@ -362,8 +394,9 @@ function PlateCardView({ c, partner, showDesigner, onOpen, base, board, onDone, 
   onDone?: () => void; pair?: PairProps;
 }) {
   const action = c.can_approve && c.step === "with_lallan" ? "Approve / Send back"
-    : c.can_upload && (c.step === "final_needed" || c.step === "sent_back") ? (c.pair ? "Upload final copy (both)" : "Upload final copy")
-    : c.can_email && c.step === "ready_to_send" ? "Send plate e-mail" : null;
+    : c.can_upload && (c.step === "final_needed" || c.step === "sent_back") ? (c.pair ? "Upload final copy (both)" : c.group ? `Upload final copy (all ${c.group.members.length})` : "Upload final copy")
+    : c.can_email && c.step === "ready_to_send" ? (c.no_plate ? "Send to printer" : "Send plate e-mail") : null;
+  const others = (c.group?.members ?? []).filter((m) => m.id !== c.order_id); // v2.109
   const edits = [...c.edit_changes, ...(partner?.edit_changes ?? []).map((x) => ({ ...x, label: `${partner!.order_code}: ${x.label}` }))];
   const edited = c.edited || !!partner?.edited;
   const pairing = pair?.pairing ?? null;
@@ -382,6 +415,8 @@ function PlateCardView({ c, partner, showDesigner, onOpen, base, board, onDone, 
         </div>
       )}
       {c.pair && <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-indigo-700">One plate · 2 orders</div>}
+      {c.group && <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-teal-700">One print job · {c.group.members.length} orders</div>}
+      {c.no_plate && !c.group && <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-teal-700">No plate · direct print</div>}
       <div className="flex gap-2.5">
         {c.final_file_id && (
           <ProofThumb fileId={c.final_file_id} name={c.final_file_name} type={c.final_file_type} height={64} />
@@ -401,6 +436,11 @@ function PlateCardView({ c, partner, showDesigner, onOpen, base, board, onDone, 
           ) : c.pair && (
             <div className="mt-1 truncate border-t border-dashed border-slate-200 pt-1 text-xs text-slate-700">+ {c.pair.order_code} · {c.pair.customer_name}</div>
           )}
+          {others.map((m) => (
+            <div key={m.id} className="mt-1 truncate border-t border-dashed border-slate-200 pt-1 text-xs text-slate-700">
+              + <span className="font-mono">{m.order_code}</span> · {m.customer_name} · {m.product} × {m.quantity.toLocaleString("en-IN")} {m.unit}
+            </div>
+          ))}
           {showDesigner && c.designer && <div className="text-[11px] text-slate-500">Designer: {c.designer}</div>}
           <div className="mt-0.5 text-[11px] font-medium text-slate-700">{c.with_whom}</div>
           {c.sent_back_reason && <div className="mt-0.5 line-clamp-2 text-[11px] text-red-700">Lallan Sir: {c.sent_back_reason}</div>}
@@ -412,13 +452,13 @@ function PlateCardView({ c, partner, showDesigner, onOpen, base, board, onDone, 
       {action && !pairing && (
         <div className="mt-2 flex justify-end">
           {c.step === "ready_to_send" && c.can_email ? (
-            <Link href={`${base}/plate-ready?order=${c.order_id}`} className="rounded-md bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800">{action}</Link>
+            <Link href={`${base}/plate-ready?order=${c.order_id}${c.no_plate ? "&direct=1" : ""}`} className="rounded-md bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800">{action}</Link>
           ) : (
             <button type="button" onClick={onOpen} className="rounded-md bg-navy-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-navy-800">{action}</button>
           )}
         </div>
       )}
-      {board && onDone && pair && (c.can_manage || edited) && <PlateTools c={c} board={board} onDone={onDone} pair={pair} />}
+      {board && onDone && pair && (c.can_manage || c.can_mark || edited) && <PlateTools c={c} board={board} onDone={onDone} pair={pair} />}
     </div>
   );
 }
@@ -431,6 +471,8 @@ function withPartners(cs: PlateCard[], everyone: PlateCard[]): { c: PlateCard; p
   for (const c of cs) {
     const p = c.pair ? byId.get(c.pair.id) ?? null : null;
     if (p && shown.has(p.order_id) && p.order_id < c.order_id) continue; // shown inside its partner's card
+    // v2.109: a print group shows as one card (its first order, with the others inside)
+    if (c.group && c.group.lead_id !== c.order_id && shown.has(c.group.lead_id)) continue;
     out.push({ c, partner: p });
   }
   return out;
@@ -453,15 +495,29 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
     setView(v);
     try { localStorage.setItem("ct360.plates.view", v); } catch { /* no storage */ }
   };
-  const match = (c: PlateCard) => (!step || c.step === step) && (!who || String(c.designer_id) === who)
+  // v2.109: Plates | No plates (direct print)
+  const [kind, setKind] = useState<"plates" | "direct">("plates");
+  const ofKind = (c: PlateCard) => !!c.no_plate === (kind === "direct");
+  const match = (c: PlateCard) => ofKind(c) && (!step || c.step === step) && (!who || String(c.designer_id) === who)
     && (!q.trim() || `${c.order_code} ${c.customer_name} ${c.product}`.toLowerCase().includes(q.trim().toLowerCase()));
   const everyone = (data?.designers ?? []).flatMap((d) => d.cards);
   const all = everyone.filter(match);
+  const nDirect = everyone.filter((c) => c.no_plate).length;
+  const kindCards = everyone.filter(ofKind);
+  const [grouping, setGrouping] = useState<number[] | null>(null);
+  const [groupBusy, setGroupBusy] = useState(false);
   // v2.100: tap-tap pairing
   const [pairing, setPairing] = useState<PlateCard | null>(null);
   const [pairErr, setPairErr] = useState<string | null>(null);
   const pair: PairProps = {
     pairing,
+    grouping,
+    onGroupStart: (c) => { setPairErr(null); setGrouping([c.order_id]); },
+    onGroupToggle: (c) => setGrouping((g) => {
+      const ids = g ?? [];
+      const mine = [c.order_id, ...(c.group?.members ?? []).map((m) => m.id)];
+      return mine.some((x) => ids.includes(x)) ? ids.filter((x) => !mine.includes(x)) : [...ids, c.order_id];
+    }),
     onPairStart: (c) => { setPairErr(null); setPairing(c); },
     onPairWith: async (b) => {
       if (!pairing) return;
@@ -491,17 +547,37 @@ export function PlatesBoardPage({ mine = false }: { mine?: boolean } = {}) {
           <Button variant="secondary" onClick={() => { setPairing(null); setPairErr(null); }}>Cancel</Button>
         </div>
       )}
+      {grouping && (
+        <div className="sticky top-2 z-20 mb-3 flex flex-wrap items-center gap-3 rounded-lg border border-teal-300 bg-teal-50 px-4 py-3 text-sm text-teal-900 shadow">
+          <span>Grouping <b>{grouping.length}</b> job(s) as one print job — tap <b>Add to group</b> on the others (one final copy, one approval, one e-mail).</span>
+          {pairErr && <span className="font-medium text-red-700">{pairErr}</span>}
+          <Button loading={groupBusy} disabled={grouping.length < 2} onClick={async () => {
+            setGroupBusy(true);
+            try { await ordersService.plateGroup(grouping); setGrouping(null); setPairErr(null); refresh(); }
+            catch (e) { setPairErr(errorMessage(e)); }
+            finally { setGroupBusy(false); }
+          }}>Group {grouping.length} jobs</Button>
+          <Button variant="secondary" onClick={() => { setGrouping(null); setPairErr(null); }}>Cancel</Button>
+        </div>
+      )}
       {!data ? (!error && <Spinner />) : (
         <>
+          {/* v2.109: Plates | No plates (direct print) */}
+          <div className="mb-3 inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-sm" role="tablist" aria-label="Board">
+            {([["plates", `Plates (${everyone.length - nDirect})`], ["direct", `No plates – direct print (${nDirect})`]] as const).map(([k, l]) => (
+              <button key={k} type="button" role="tab" aria-selected={kind === k} onClick={() => { setKind(k); setGrouping(null); setPairing(null); }}
+                className={cx("rounded-md px-3 py-1.5 font-medium", kind === k ? (k === "direct" ? "bg-teal-700 text-white" : "bg-navy-900 text-white") : "text-slate-600 hover:bg-slate-50")}>{l}</button>
+            ))}
+          </div>
           <div className="mb-3 flex flex-wrap gap-2">
             <button type="button" onClick={() => setStep("")}
               className={cx("rounded-full px-3 py-1 text-xs font-medium ring-1", !step ? "bg-navy-900 text-white ring-navy-900" : "bg-white text-slate-700 ring-slate-200")}>
-              All <b className="tabular-nums">{data.total}</b>
+              All <b className="tabular-nums">{kindCards.length}</b>
             </button>
-            {data.steps.map((s) => (
+            {data.steps.filter((s) => kind === "plates" || s.key !== "in_process").map((s) => (
               <button key={s.key} type="button" onClick={() => setStep(step === s.key ? "" : s.key)}
                 className={cx("rounded-full px-3 py-1 text-xs font-medium ring-1", step === s.key ? "bg-navy-900 text-white ring-navy-900" : "bg-white text-slate-700 ring-slate-200")}>
-                {s.label} <b className="tabular-nums">{s.count}</b>
+                {kind === "direct" && s.key === "ready_to_send" ? "Ready to send to printer" : s.label} <b className="tabular-nums">{kindCards.filter((c) => c.step === s.key).length}</b>
               </button>
             ))}
           </div>

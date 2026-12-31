@@ -29,13 +29,13 @@ def can_send(user: User) -> bool:
     return base.is_design_incharge(user) or base.is_admin(user) or "plate_designer" in (user.work_roles or [])
 
 
-def ready_orders(db: Session, user: User) -> list[SalesOrder]:
+def ready_orders(db: Session, user: User, *, direct: bool = False) -> list[SalesOrder]:
     if not can_send(user):
         raise ForbiddenError("Only plate designers or the Designer In-charge send plates.")
     return list(db.scalars(
         select(SalesOrder).options(selectinload(SalesOrder.items))
         .where(SalesOrder.stage == "plate", SalesOrder.stage_status.in_((prod.READY_TO_SEND, "pending", "in_process")),
-               SalesOrder.inactive_at.is_(None))
+               SalesOrder.inactive_at.is_(None), SalesOrder.no_plate.is_(direct))  # v2.109: direct print separately
         .order_by(SalesOrder.updated_at.asc())))
 
 
@@ -64,12 +64,15 @@ def _spec(o: SalesOrder) -> list[str]:
 def ready_out(o: SalesOrder) -> dict:
     return {"id": o.id, "order_code": o.order_code, "customer_name": o.customer_name,
             "customer_company": o.customer_company, "products": _spec(o), "pair_id": o.plate_pair_id,
+            "group_id": o.print_group_id, "no_plate": bool(o.no_plate),  # v2.109
             "plate_designer_id": o.plate_designer_id or o.designer_id,
             "approved_at": o.updated_at.isoformat() if o.updated_at else None}
 
 
-def _check(db: Session, user: User, *, order_ids: list[int], vendor_id: int, printer_id: int, has_files):
-    """The checks before anything is sent (same for both ways of sending)."""
+def _check(db: Session, user: User, *, order_ids: list[int], vendor_id: int, printer_id: int, has_files,
+           direct: bool = False):
+    """The checks before anything is sent (same for both ways of sending).
+    v2.109 direct print: no plate vendor — the e-mail goes to the printer."""
     from app.services import order_payments as pay
 
     if not can_send(user):
@@ -79,31 +82,41 @@ def _check(db: Session, user: User, *, order_ids: list[int], vendor_id: int, pri
         raise ServiceError("Tick at least one job.")
     if len(ids) > MAX_JOBS:
         raise ServiceError(f"Up to {MAX_JOBS} jobs in one e-mail.")
-    vendor = db.get(Vendor, vendor_id)
-    if vendor is None or not vendor.is_active:
-        raise ServiceError("Choose an active plate vendor.", field="vendor_id")
-    if "plate" not in (vendor.services or []):
-        raise ServiceError(f"{vendor.name} isn't marked as a Plate vendor.", field="vendor_id")
-    if not (vendor.email or "").strip():
-        raise ServiceError(f"{vendor.name} has no e-mail address. Add it in Vendors first.", field="vendor_id")
     printer = db.get(Vendor, printer_id) if printer_id else None
     if printer is None or not printer.is_active or "printing" not in (printer.services or []):
         raise ServiceError("Choose the printer (a vendor marked Printing).", field="printer_id")
+    if direct:
+        vendor = printer
+        if not (vendor.email or "").strip():
+            raise ServiceError(f"{vendor.name} has no e-mail address. Add it in Vendors first.", field="printer_id")
+    else:
+        vendor = db.get(Vendor, vendor_id)
+        if vendor is None or not vendor.is_active:
+            raise ServiceError("Choose an active plate vendor.", field="vendor_id")
+        if "plate" not in (vendor.services or []):
+            raise ServiceError(f"{vendor.name} isn't marked as a Plate vendor.", field="vendor_id")
+        if not (vendor.email or "").strip():
+            raise ServiceError(f"{vendor.name} has no e-mail address. Add it in Vendors first.", field="vendor_id")
     orders = {o.id: o for o in db.scalars(select(SalesOrder).options(selectinload(SalesOrder.items))
                                           .where(SalesOrder.id.in_(ids)))}
     for oid in ids:
         o = orders.get(oid)
         if o is None or o.stage != "plate" or o.stage_status not in (prod.READY_TO_SEND, "pending", "in_process"):
             raise ServiceError(f"Order {o.order_code if o else oid} isn't ready to send any more. Refresh the list.")
-        if not has_files(oid) and not (o.plate_pair_id in ids and has_files(o.plate_pair_id)):  # v2.97: one CDR per pair
-            raise ServiceError(f"Attach the CDR file for {o.order_code}.")
+        if bool(o.no_plate) != direct:
+            raise ServiceError(f"{o.order_code} is a {'plate' if direct else 'direct print (no plate)'} job — "
+                               f"send it from the {'Plate' if direct else 'Direct to printer'} tab.")
+        grouped = o.print_group_id and any(orders.get(x) is not None and orders[x].print_group_id == o.print_group_id
+                                           and has_files(x) for x in ids)  # v2.109: one file set per print group
+        if not has_files(oid) and not (o.plate_pair_id in ids and has_files(o.plate_pair_id)) and not grouped:
+            raise ServiceError(f"Attach the {'print' if direct else 'CDR'} file for {o.order_code}.")
         pay.require_verified_second(db, o)  # same check as marking the plate sent
 
     return ids, vendor, printer, orders
 
 
 def deliver(db: Session, user: User, *, ids: list[int], vendor: Vendor, printer: Vendor, orders: dict,
-            note: str | None, saved: dict[int, list[tuple[str, Path]]], ip: str | None) -> dict:
+            note: str | None, saved: dict[int, list[tuple[str, Path]]], ip: str | None, direct: bool = False) -> dict:
     """Big files to Google Drive, the rest attached, one Gmail to the plate vendor, then every job marked sent."""
     from app.services.tasks import today
 
@@ -119,13 +132,18 @@ def deliver(db: Session, user: User, *, ids: list[int], vendor: Vendor, printer:
             links[(oid, n)] = google_api.drive_upload(db, p, f"{orders[oid].order_code} - {n}")
 
     codes = ", ".join(orders[i].order_code for i in ids)
-    subject = f"Plate job{'s' if len(ids) > 1 else ''}: {codes} — Yes Print"
+    what = "Print" if direct else "Plate"  # v2.109
+    subject = f"{what} job{'s' if len(ids) > 1 else ''}: {codes} — Yes Print"
     rows_html, rows_txt = [], []
     for i in ids:
         o = orders[i]
         fl = []
         if i not in saved and o.plate_pair_id in orders:  # v2.97: same plate as its linked order
             fl.append(f"same plate file as {html.escape(orders[o.plate_pair_id].order_code)}")
+        elif i not in saved and o.print_group_id:  # v2.109: same file as its print group
+            src = next((orders[j] for j in ids if j in saved and orders[j].print_group_id == o.print_group_id), None)
+            if src is not None:
+                fl.append(f"same print file as {html.escape(src.order_code)}")
         for n, _ in saved.get(i, []):
             link = links.get((i, n))
             fl.append(f'<a href="{html.escape(link)}">{html.escape(n)}</a> (Google Drive)' if link
@@ -136,18 +154,21 @@ def deliver(db: Session, user: User, *, ids: list[int], vendor: Vendor, printer:
             f"<td style='padding:6px 10px;border:1px solid #ddd'>{'<br>'.join(fl)}</td></tr>")
         rows_txt.append(f"{o.order_code}: " + "; ".join(_spec(o)) + "\n   Files: " +
                         (", ".join(f"{n} ({links[(i, n)]})" if (i, n) in links else f"{n} (attached)"
-                                   for n, _ in saved.get(i, [])) or "same plate file as its linked order"))
+                                   for n, _ in saved.get(i, [])) or "same file as its linked / grouped order"))
     note_t = (note or "").strip()
     html_body = (
         f"<p>Dear {html.escape(vendor.contact_person or vendor.name)},</p>"
-        f"<p>Please make the plate{'s' if len(ids) > 1 else ''} for the following job{'s' if len(ids) > 1 else ''}:</p>"
+        + (f"<p>Please print the following job{'s' if len(ids) > 1 else ''}:</p>" if direct else
+           f"<p>Please make the plate{'s' if len(ids) > 1 else ''} for the following job{'s' if len(ids) > 1 else ''}:</p>")
+        + ""
         "<table style='border-collapse:collapse;font-family:Arial,sans-serif;font-size:13px'>"
         "<tr style='background:#f1f5f9'><th style='padding:6px 10px;border:1px solid #ddd'>Order</th>"
         "<th style='padding:6px 10px;border:1px solid #ddd'>Job</th><th style='padding:6px 10px;border:1px solid #ddd'>Files</th></tr>"
         + "".join(rows_html) + "</table>"
         + (f"<p><b>Note:</b> {html.escape(note_t)}</p>" if note_t else "")
         + f"<p>Thank you,<br>{html.escape(user.full_name)}<br>Yes Print</p>")
-    text_body = (f"Dear {vendor.contact_person or vendor.name},\n\nPlease make the plate(s) for:\n\n"
+    text_body = (f"Dear {vendor.contact_person or vendor.name},\n\n"
+                 + ("Please print:\n\n" if direct else "Please make the plate(s) for:\n\n")
                  + "\n".join(rows_txt) + (f"\n\nNote: {note_t}" if note_t else "")
                  + f"\n\nThank you,\n{user.full_name}\nYes Print")
     msg_id = google_api.send_mail(db, to=vendor.email.strip(), subject=subject, html=html_body, text=text_body,
@@ -157,15 +178,21 @@ def deliver(db: Session, user: User, *, ids: list[int], vendor: Vendor, printer:
     for i in ids:
         o = orders[i]
         names = [n for n, _ in saved.get(i, [])]
-        prod.set_plate(db, user, o, status="sent", vendor_id=vendor.id, vendor_sent_on=on, ip=ip, via_email=True,
-                       remarks=f"Emailed to {vendor.name} ({vendor.email.strip()}): {', '.join(names)}"
-                               f" · printer: {printer.name}" + (f" · {note_t}" if note_t else ""))
+        if direct:  # v2.109: no plate — straight into production with this printer
+            prod.direct_print_sent(db, user, o, printer=printer, ip=ip,
+                                   remarks=f"No plate — e-mailed to printer {printer.name} ({vendor.email.strip()})"
+                                           + (f": {', '.join(names)}" if names else "") + (f" · {note_t}" if note_t else ""))
+        else:
+            prod.set_plate(db, user, o, status="sent", vendor_id=vendor.id, vendor_sent_on=on, ip=ip, via_email=True,
+                           remarks=f"Emailed to {vendor.name} ({vendor.email.strip()}): {', '.join(names)}"
+                                   f" · printer: {printer.name}" + (f" · {note_t}" if note_t else ""))
         pr = prod._by_key(prod.processes(db, o)).get("printing")  # v2.77: the printer is filled in for printing
         if pr is not None and pr.vendor_id is None:
             pr.vendor_id, pr.vendor_name = printer.id, printer.name
             pr.vendor_contact = " · ".join(x for x in (printer.contact_person, printer.phone) if x) or None
         base._event(db, o, user, "order.plate_emailed", ip=ip,
                     details={"vendor": vendor.name, "email": vendor.email.strip(), "printer": printer.name, "files": names,
+                             "direct_print": direct,
                              "drive_links": [links[(i, n)] for n in names if (i, n) in links], "gmail_id": msg_id,
                              "with": [orders[j].order_code for j in ids if j != i]})
     return {"sent": len(ids), "to": vendor.email.strip(), "printer": printer.name, "attached": len(attach),
@@ -173,11 +200,11 @@ def deliver(db: Session, user: User, *, ids: list[int], vendor: Vendor, printer:
 
 
 async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int, printer_id: int,
-               note: str | None, files: dict[int, list], ip: str | None) -> dict:
+               note: str | None, files: dict[int, list], ip: str | None, direct: bool = False) -> dict:
     """v2.77: the e-mail goes to the PLATE VENDOR; the printer (one for all jobs in the send) is only recorded
     in the CRM as each job's printing vendor - the e-mail says nothing about it. (Files in one request.)"""
     ids, vendor, printer, orders = _check(db, user, order_ids=order_ids, vendor_id=vendor_id, printer_id=printer_id,
-                                          has_files=lambda oid: bool(files.get(oid)))
+                                          has_files=lambda oid: bool(files.get(oid)), direct=direct)
     tmp = Path(tempfile.mkdtemp(prefix="ct360-plate-"))
     try:
         saved: dict[int, list[tuple[str, Path]]] = {}
@@ -195,7 +222,8 @@ async def send(db: Session, user: User, *, order_ids: list[int], vendor_id: int,
                 if size == 0:
                     raise ServiceError(f"{name} is empty.")
                 saved.setdefault(oid, []).append((name, dest))
-        return deliver(db, user, ids=ids, vendor=vendor, printer=printer, orders=orders, note=note, saved=saved, ip=ip)
+        return deliver(db, user, ids=ids, vendor=vendor, printer=printer, orders=orders, note=note, saved=saved, ip=ip,
+                       direct=direct)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)  # the CDR files are never kept
 
@@ -281,10 +309,10 @@ def _job_write(job_id: str, data: dict) -> None:
 
 
 def send_uploaded(db: Session, user: User, *, order_ids: list[int], vendor_id: int, printer_id: int,
-                  note: str | None, files: dict[int, list[str]], ip: str | None) -> dict:
+                  note: str | None, files: dict[int, list[str]], ip: str | None, direct: bool = False) -> dict:
     """Checks now (errors show at once), then the Drive upload + e-mail run in the background."""
     ids, vendor, printer, orders = _check(db, user, order_ids=order_ids, vendor_id=vendor_id, printer_id=printer_id,
-                                          has_files=lambda oid: bool(files.get(oid)))
+                                          has_files=lambda oid: bool(files.get(oid)), direct=direct)
     saved: dict[int, list[tuple[str, str]]] = {}
     dirs: list[str] = []
     for oid in ids:
@@ -304,22 +332,22 @@ def send_uploaded(db: Session, user: User, *, order_ids: list[int], vendor_id: i
     UP_ROOT.mkdir(parents=True, exist_ok=True)
     _job_write(job_id, {"user_id": user.id, "status": "running", "message": "Sending…", "started": _time.time()})
     t = threading.Thread(target=_run_job, name=f"plate-send-{job_id[:8]}", daemon=True,
-                         args=(job_id, user.id, ids, vendor.id, printer.id, note, saved, dirs, ip))
+                         args=(job_id, user.id, ids, vendor.id, printer.id, note, saved, dirs, ip, direct))
     t.start()
     return {"job_id": job_id}
 
 
 def _run_job(job_id: str, user_id: int, ids: list[int], vendor_id: int, printer_id: int, note: str | None,
-             saved: dict[int, list[tuple[str, str]]], dirs: list[str], ip: str | None) -> None:
+             saved: dict[int, list[tuple[str, str]]], dirs: list[str], ip: str | None, direct: bool = False) -> None:
     from app.core.database import SessionLocal
 
     db = SessionLocal()
     try:
         user = db.get(User, user_id)
         ids2, vendor, printer, orders = _check(db, user, order_ids=ids, vendor_id=vendor_id, printer_id=printer_id,
-                                               has_files=lambda oid: bool(saved.get(oid)))
+                                               has_files=lambda oid: bool(saved.get(oid)), direct=direct)
         out = deliver(db, user, ids=ids2, vendor=vendor, printer=printer, orders=orders, note=note,
-                      saved={k: [(n, Path(p)) for n, p in v] for k, v in saved.items()}, ip=ip)
+                      saved={k: [(n, Path(p)) for n, p in v] for k, v in saved.items()}, ip=ip, direct=direct)
         db.commit()
         _job_write(job_id, {"user_id": user_id, "status": "done", "result": out})
     except ServiceError as e:

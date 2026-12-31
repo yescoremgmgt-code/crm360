@@ -64,6 +64,16 @@ def partner(db: Session, o: SalesOrder) -> SalesOrder | None:
     return p if p is not None and p.plate_pair_id == o.id and p.stage == "plate" else None
 
 
+def mates(db: Session, o: SalesOrder) -> list[SalesOrder]:
+    """v2.109: the orders sharing o's final copy — its print group (direct print), else its linked plate partner."""
+    if o.print_group_id:
+        return list(db.scalars(select(SalesOrder).where(SalesOrder.print_group_id == o.print_group_id,
+                                                        SalesOrder.id != o.id, SalesOrder.stage == "plate")
+                               .order_by(SalesOrder.id)))
+    p = partner(db, o)
+    return [p] if p is not None else []
+
+
 def record_edit(o: SalesOrder, changes: list[dict], user: User) -> None:
     """Called when an order is changed after design approval (Sales review or plate stage)."""
     if o.stage not in ("sales_review", "plate") or not changes:
@@ -120,6 +130,8 @@ def link(db: Session, user: User, a: SalesOrder, b: SalesOrder, *, ip: str | Non
     if a.id == b.id:
         raise ServiceError("Choose a different order.")
     for x in (a, b):
+        if x.no_plate:  # v2.109
+            raise ServiceError(f"{x.order_code} has no plate (direct print). Use Group on the No plates board.")
         if x.stage != "plate" or x.stage_status not in OPEN_PAIRABLE:
             raise ServiceError(f"{x.order_code} must be at 'Final copy needed' to be linked.")
         if x.plate_pair_id and partner(db, x) is not None:
