@@ -57,7 +57,7 @@ def jobs_today(db: Session, d: date | None = None) -> dict[int, int]:
     end = start.replace(hour=23, minute=59, second=59, microsecond=999999)
     rows = db.execute(select(SalesOrder.designer_id, func.count(SalesOrder.id))
                       .where(SalesOrder.designer_id.is_not(None), SalesOrder.designer_assigned_at >= start,
-                             SalesOrder.designer_assigned_at <= end,
+                             SalesOrder.designer_assigned_at <= end, SalesOrder.parent_id.is_(None),  # v2.108: parts aren't new jobs
                              SalesOrder.inactive_at.is_(None))  # v2.51: inactive orders aren't workload
                       .group_by(SalesOrder.designer_id)).all()
     return {uid: n for uid, n in rows}
@@ -67,7 +67,7 @@ def last_given(db: Session, d: date | None = None) -> dict[int, datetime]:
     d = d or today()
     start = datetime(d.year, d.month, d.day, tzinfo=IST)
     rows = db.execute(select(SalesOrder.designer_id, func.max(SalesOrder.designer_assigned_at))
-                      .where(SalesOrder.designer_id.is_not(None), SalesOrder.designer_assigned_at >= start)
+                      .where(SalesOrder.designer_id.is_not(None), SalesOrder.designer_assigned_at >= start, SalesOrder.parent_id.is_(None))
                       .group_by(SalesOrder.designer_id)).all()
     return {uid: t for uid, t in rows}
 
@@ -84,7 +84,7 @@ def open_orders(db: Session) -> dict[int, int]:
 def last_assigned(db: Session) -> dict[int, datetime]:
     """When each designer was last given an order (any day)."""
     rows = db.execute(select(SalesOrder.designer_id, func.max(SalesOrder.designer_assigned_at))
-                      .where(SalesOrder.designer_id.is_not(None), SalesOrder.designer_assigned_at.is_not(None))
+                      .where(SalesOrder.designer_id.is_not(None), SalesOrder.designer_assigned_at.is_not(None), SalesOrder.parent_id.is_(None))
                       .group_by(SalesOrder.designer_id)).all()
     return {uid: at for uid, at in rows}
 

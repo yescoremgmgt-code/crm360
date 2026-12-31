@@ -54,6 +54,9 @@ export function ProductionPanel({ order, onOrder }: { order: Order; onOrder: (o:
   return (
     <div className="space-y-5">
       {error && <Alert>{error}</Alert>}
+      {data?.can_resend_plate && (
+        <ResendPlate order={order} onDone={(o) => { onOrder(o); load(); }} />
+      )}
       {data && (
         <PlateCard
           order={order}
@@ -227,6 +230,52 @@ function PlateCard({ order, data, vendors, onDone }: { order: Order; data: Produ
         <p className="text-sm text-slate-500">Approved — waiting for the Designer In-charge to send the plate. Printing opens after that.</p>
       )}
     </Card>
+  );
+}
+
+/** v2.107: the plate e-mail failed or bounced after the order moved to Production — back to "Ready to send plate". */
+function ResendPlate({ order, onDone }: { order: Order; onDone: (o: Order) => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  async function go() {
+    setBusy(true);
+    setErr(null);
+    try {
+      const o = await ordersService.plateResend(order.id, reason.trim());
+      setOpen(false);
+      setReason("");
+      onDone(o);
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3">
+        <span className="text-sm text-amber-900">Plate e-mail failed or bounced? Production hasn&apos;t started yet, so it can go back to &quot;Ready to send plate&quot;.</span>
+        <Button variant="secondary" onClick={() => setOpen(true)}><RotateCcw className="h-4 w-4" aria-hidden /> E-mail failed – send again</Button>
+      </div>
+      <Modal open={open} onClose={() => setOpen(false)} title={`Send the plate again — ${order.order_code}`}
+        footer={<>
+          <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
+          <Button loading={busy} disabled={reason.trim().length < 3} onClick={() => void go()}>Back to Ready to send plate</Button>
+        </>}>
+        <div className="space-y-3">
+          <p className="text-sm text-slate-700">
+            The order goes back to <b>Plate → Ready to send plate</b> (no new final copy approval). The plate vendor, sent date and the
+            printer filled in by the e-mail are cleared. A linked order on the same plate comes back with it.
+          </p>
+          <Alert tone="amber">A bounce usually means the plate vendor&apos;s e-mail address is wrong. Check it in <b>Vendors</b> before sending again.</Alert>
+          <TextAreaField label="Why? *" name="resend-reason" value={reason} rows={2} maxLength={500}
+            onChange={(e) => setReason(e.target.value)} placeholder="e.g. Vendor e-mail bounced — address not found" />
+          {err && <Alert>{err}</Alert>}
+        </div>
+      </Modal>
+    </>
   );
 }
 

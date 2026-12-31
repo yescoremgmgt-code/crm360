@@ -331,7 +331,7 @@ def cmd_check_order_totals(args: argparse.Namespace) -> None:
     with SessionLocal() as db:
         boss = db.scalar(select(User).where(User.role == "admin", User.is_active.is_(True)).order_by(User.id))
         wrong = []
-        for o in db.scalars(select(SalesOrder).where(SalesOrder.stage != "cancelled",
+        for o in db.scalars(select(SalesOrder).where(SalesOrder.stage != "cancelled", SalesOrder.parent_id.is_(None),
                                                      SalesOrder.is_old.is_(False)).order_by(SalesOrder.id)):
             if not o.items:
                 continue

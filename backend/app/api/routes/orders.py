@@ -104,7 +104,7 @@ def _out(db, user: User, o: SalesOrder) -> OrderOut:
     extra["paid_excess"] = _sum["excess"]
     from app.models import Invoice
 
-    inv = db.scalar(select(Invoice).where(Invoice.order_id == o.id, Invoice.status == "issued"))
+    inv = db.scalar(select(Invoice).where(Invoice.order_id == (o.parent_id or o.id), Invoice.status == "issued"))  # v2.108
     extra["bill"] = ({"id": inv.id, "invoice_no": inv.invoice_no, "invoice_date": inv.invoice_date,
                       "grand_total": inv.grand_total} if inv else None)
     # v2.73: the balance is what is still due after every payment entered (was: order amount minus the typed advance)
@@ -116,6 +116,9 @@ def _out(db, user: User, o: SalesOrder) -> OrderOut:
     from app.services import plate_team as _pt
 
     extra["plate_info"] = _pt.info(db, user, o)  # v2.97
+    from app.services import order_parts as _parts
+
+    extra["parts_info"] = _parts.info(db, o)  # v2.108
     # v2.54.2: order_type comes from _list_item (sending it twice broke every order page)
     if o.repeat_of_id:
         _r = db.get(SalesOrder, o.repeat_of_id)
@@ -958,6 +961,21 @@ def sales_return(order_id: int, payload: ReasonIn, request: Request, user: Curre
     return _out(db, user, o)
 
 
+class SendToReviewIn(BaseModel):  # v2.108
+    item_ids: list[int] = Field(min_length=1, max_length=50)
+
+
+@router.post("/orders/{order_id}/design/send-to-review", response_model=OrderOut)
+def send_to_review(order_id: int, payload: SendToReviewIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.108: the designer sends approved products on to sales review — as a part when others are still in design."""
+    from app.services import order_parts
+
+    o = svc.get_order(db, user, order_id)
+    order_parts.send_to_review(db, user, o, payload.item_ids, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
+
+
 class ChangeSalespersonIn(BaseModel):
     salesperson_id: int
     reason: str | None = Field(default=None, max_length=2000)
@@ -1019,6 +1037,7 @@ def _production(db, user: User, o: SalesOrder) -> ProductionOverview:
                        vendor_sent_on=o.plate_vendor_sent_on),
         plate_statuses=[StatusOption(key=k, label=v) for k, v in prod.PLATE_STATUSES.items()],
         processes=out, started_at=o.production_started_at, completed_at=o.production_completed_at,
+        can_resend_plate=prod.can_resend_plate(db, user, o),  # v2.107
     )
 
 
@@ -1042,6 +1061,19 @@ def plate_approve(order_id: int, payload: RemarksIn, request: Request, user: Cur
     """v2.66: Lallan Sir / the Boss approve the order for plate."""
     o = svc.get_order(db, user, order_id)
     prod.approve_plate(db, user, o, payload.remarks, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, o)
+
+
+class PlateResendIn(BaseModel):  # v2.107
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/orders/{order_id}/plate-resend", response_model=OrderOut)
+def plate_resend(order_id: int, payload: PlateResendIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.107: the plate e-mail failed / bounced — back to 'Ready to send plate' (production not started)."""
+    o = svc.get_order(db, user, order_id)
+    prod.resend_plate(db, user, o, payload.reason, ip=client_ip(request))
     db.commit()
     return _out(db, user, o)
 

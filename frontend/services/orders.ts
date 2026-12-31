@@ -111,7 +111,19 @@ export interface OrderListItem {
   items_count?: number;
 }
 
+/** v2.108: product-wise work — the main order and its parts (SO-0341-1, -2 …). */
+export interface PartsInfo {
+  main_id: number;
+  main_code: string;
+  is_part: boolean;
+  part_no: number | null;
+  count: number;
+  jobs: { id: number; order_code: string; is_main: boolean; products: string; stage: string; stage_label: string; status_label: string }[];
+  main_items: { label: string; part_code: string | null }[];
+}
+
 export interface OrderPermissions {
+  send_to_review?: boolean; // v2.108
   log_call: boolean;
   design_update: boolean;
   send_version: boolean;
@@ -192,6 +204,7 @@ export interface Order extends OrderListItem, DetailFields {
   sp_modify_until?: string | null;
   inactive_info?: InactiveInfo | null; // v2.51
   plate_info?: PlateInfo | null; // v2.97
+  parts_info?: PartsInfo | null; // v2.108
   order_type?: "printing" | "digital"; // v2.54
   repeat_of?: { id: number; order_code: string } | null; // v2.54
   reviewed_by: UserBrief | null;
@@ -348,6 +361,7 @@ export interface ProductionOverview {
   };
   plate_statuses: StatusOption[];
   processes: ProcessRow[];
+  can_resend_plate?: boolean; // v2.107
   started_at: string | null;
   completed_at: string | null;
 }
@@ -598,6 +612,8 @@ export const ordersService = {
     api<Order>(`/orders/${id}/design/permission/${requestId}`, { method: "POST", body: { grant, remarks: remarks || null } }),
   salesApprove: (id: number, remarks: string) =>
     api<Order>(`/orders/${id}/sales-review/approve`, { method: "POST", body: { remarks: remarks || null } }),
+  sendToReview: (id: number, itemIds: number[]) => // v2.108
+    api<Order>(`/orders/${id}/design/send-to-review`, { method: "POST", body: { item_ids: itemIds } }),
   salesReturn: (id: number, reason: string, itemIds: number[] = []) =>
     api<Order>(`/orders/${id}/sales-review/return`, { method: "POST", body: { reason, item_ids: itemIds } }),
   changeDesigner: (id: number, designer_id: number, reason: string, assigned_at?: string | null) =>
@@ -607,6 +623,8 @@ export const ordersService = {
   production: (id: number) => api<ProductionOverview>(`/orders/${id}/production`),
   setPlate: (id: number, status: string, vendor_id: number | null, remarks: string, vendor_sent_on?: string | null) =>
     api<Order>(`/orders/${id}/plate`, { method: "POST", body: { status, vendor_id, remarks: remarks || null, vendor_sent_on: vendor_sent_on || null } }),
+  plateResend: (id: number, reason: string) => // v2.107
+    api<Order>(`/orders/${id}/plate-resend`, { method: "POST", body: { reason } }),
   plateApprove: (id: number, remarks?: string) =>
     api<Order>(`/orders/${id}/plate-approve`, { method: "POST", body: { remarks: remarks || null } }),
   plateSendBack: (id: number, reason: string) =>

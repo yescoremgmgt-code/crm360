@@ -152,6 +152,7 @@ STATUSES: dict[str, str] = {
     "awaiting_dispatch_approval": "Packaging Completed – Pending Dispatch Approval",
     "correction_required": "Rejected – Correction Required",
     "ready_for_dispatch": "Ready for Dispatch",
+    "with_main_order": "Packed — goes with the main order",  # v2.108
     "dispatched": "Dispatched",
     "in_transit": "In Transit",
     "completed": "Order Completed",
@@ -185,6 +186,11 @@ ACTION_LABELS: dict[str, str] = {
     "order.final_copy_uploaded": "Final copy uploaded for approval",  # v2.76
     "order.final_copy_sent_back": "Final copy sent back to the designer",  # v2.76
     "order.plate_emailed": "Plate files e-mailed to the printer",  # v2.76
+    "order.plate_resend": "Plate e-mail failed — back to Ready to send plate",  # v2.107
+    "order.part_created": "Approved products went on as a part of the order",  # v2.108
+    "order.part_sent": "Approved products sent on to sales review (as a part)",
+    "order.part_packed": "Packed — waits with the main order for dispatch",
+    "order.part_followed": "Moved with the main order",
     "order.plate_sent_back": "Sent back to sales review before plate",  # v2.66
     "order.pay_later_off": "Credit order switched off",
     "order.stage_set": "Stage set directly",  # v2.43
@@ -447,7 +453,7 @@ def permissions(user: User, o: SalesOrder) -> dict[str, bool]:
     production_upload = prod.is_production_member(user) and o.stage in ("plate", "production")
     fulfilment_upload = (ful.is_packaging(user) and o.stage in ("packaging", "dispatch")) or (
         ful.is_dispatch(user) and o.stage == "dispatch")
-    return {
+    out = {
         **d.design_permissions(user, o),
         **prod.production_permissions(user, o),
         **ful.fulfilment_permissions(user, o),
@@ -496,6 +502,12 @@ def permissions(user: User, o: SalesOrder) -> dict[str, bool]:
                   and (o.order_type != "digital" or mgmt or is_admin(user)),
         "ledger": is_admin(user) or mgmt or has_role(user, "accounts"),
     }
+    if o.parent_id is not None:  # v2.108: a part — changes, cancelling, bill and money are done on the main order
+        for k in ("edit", "submit", "modify", "request_modify", "decide_modify", "modify_by_request", "modify_free",
+                  "modify_review", "cancel", "make_bill", "change_salesperson", "set_assign_date", "set_pay_later",
+                  "repeat", "send_to_review"):
+            out[k] = False
+    return out
 
 
 def order_start(o: SalesOrder) -> datetime:
@@ -771,7 +783,7 @@ def list_orders(db: Session, user: User, f: OrderFilters, *, page: int = 1, page
 
 def amount_sum(db: Session, user: User, f: OrderFilters) -> dict:
     """v2.12.1: total order amount of the filtered orders (cancelled ones not counted)."""
-    sub = filtered(user, f).where(SalesOrder.stage != "cancelled").subquery()
+    sub = filtered(user, f).where(SalesOrder.stage != "cancelled", SalesOrder.parent_id.is_(None)).subquery()  # v2.108
     amount, missing = db.execute(select(
         func.coalesce(func.sum(sub.c.amount_total), 0),
         func.count().filter(sub.c.amount_total.is_(None)),
@@ -844,7 +856,7 @@ def filtered(user: User, f: OrderFilters):
         paid = (select(func.coalesce(func.sum(OrderPayment.amount), 0))
                 .where(OrderPayment.order_id == SalesOrder.id, OrderPayment.status != "rejected")
                 .correlate(SalesOrder).scalar_subquery())
-        stmt = stmt.where(SalesOrder.pay_later.is_(True), SalesOrder.stage != "cancelled",
+        stmt = stmt.where(SalesOrder.pay_later.is_(True), SalesOrder.stage != "cancelled", SalesOrder.parent_id.is_(None),
                           or_(SalesOrder.amount_total.is_(None), SalesOrder.amount_total > paid))
     if not f.include_closed and f.scope != "design_done" and not f.payment_due:
         stmt = stmt.where(SalesOrder.stage.notin_(("completed", "cancelled")))
@@ -940,6 +952,9 @@ def change_salesperson(db: Session, user: User, o: SalesOrder, salesperson_id: i
     old = db.get(User, o.salesperson_id)
     o.salesperson_id = new.id
     o.salesperson = new
+    from app.services.order_parts import sync_parts
+
+    sync_parts(db, o)  # v2.108: its parts move with it
     reason = (reason or "").strip()[:2000] or None
     _event(db, o, user, "order.salesperson_changed", remarks=reason, ip=ip,
            details={"from": old.full_name if old else None, "to": new.full_name},
@@ -1029,6 +1044,9 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
 
         dm_services.prepare(values)
     items = _take_items(values, o)
+    from app.services import order_parts
+
+    order_parts.check_main_items_edit(o, items)  # v2.108
     for req in ("customer_name", "customer_phone", "product", "quantity"):
         if req in values and values[req] in (None, ""):
             raise ServiceError(f"{FIELD_LABELS[req]} can't be empty.", field=req)
@@ -1060,6 +1078,7 @@ def update_order(db: Session, user: User, o: SalesOrder, data, *, ip: str | None
             o.stage_status = "modified"  # under review: shows as "Modified"; later stages keep their place
         _event(db, o, user, "order.modified", changes=changes, remarks=remarks, frm=before, ip=ip,
                details=({"by_salesperson": True, "without_approval": free} if by_sp else None))
+        order_parts.sync_parts(db, o)  # v2.108: its parts follow the main order's details
         _advance_design(db, user, o, ip)
         what = ", ".join(c["label"] for c in changes[:5]) + (" …" if len(changes) > 5 else "")
         to = [i for i in {o.salesperson_id, o.designer_id} if i and i != user.id]  # v2.27: the designer too
@@ -1278,6 +1297,9 @@ def cancel_order(db: Session, user: User, o: SalesOrder, reason: str, *, ip: str
     o.stage, o.stage_status = "cancelled", "cancelled"
     o.cancelled_at, o.cancel_reason = utcnow(), reason.strip()
     _event(db, o, user, "order.cancelled", remarks=o.cancel_reason, frm=before, ip=ip)
+    from app.services.order_parts import follow_main
+
+    follow_main(db, user, o, ip=ip)  # v2.108: its parts are cancelled with it
     from app.services import paper_stock as ps
 
     ps.release_order(db, user, o)  # v2.33: its paper goes back into the vendor's stock
@@ -1326,7 +1348,13 @@ def get_file(db: Session, user: User, file_id: int) -> tuple[OrderFile, Path]:
     f = db.get(OrderFile, file_id)
     if f is None or f.deleted_at is not None:
         raise NotFoundError("File not found.")
-    get_order(db, user, f.order_id)  # permission check
+    o = db.get(SalesOrder, f.order_id)
+    if o is None or not can_view(user, o):
+        from app.services.order_parts import can_view_via_parts
+
+        # v2.108: people working on a part open the main order's design files
+        if o is None or not (f.category.startswith("design") and can_view_via_parts(db, user, o.id)):
+            raise NotFoundError("Order not found.")
     path = order_dir(f.order_id) / f.stored_filename
     if not path.is_file():
         raise NotFoundError("The file is missing from storage.")

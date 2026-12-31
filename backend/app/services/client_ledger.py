@@ -74,7 +74,7 @@ def search(db: Session, user: User, q: str) -> list[dict]:
     conds = [SalesOrder.customer_name.ilike(like), SalesOrder.customer_company.ilike(like), SalesOrder.gstin.ilike(like)]
     if len(d) >= 4:
         conds.append(func.regexp_replace(SalesOrder.customer_phone, "[^0-9]", "", "g").like(f"%{d}%"))
-    rows = db.scalars(select(SalesOrder).where(or_(*conds)).order_by(SalesOrder.created_at.desc()).limit(400)).all()
+    rows = db.scalars(select(SalesOrder).where(or_(*conds), SalesOrder.parent_id.is_(None)).order_by(SalesOrder.created_at.desc()).limit(400)).all()
     clients: dict[str, dict] = {}
     for o in rows:
         key = digits10(o.customer_phone)
@@ -112,13 +112,13 @@ def ledger(db: Session, user: User, phone: str) -> dict:
     key = digits10(phone)
     if len(key) < 7:
         raise ServiceError("Enter the client's phone number.", field="phone")
-    orders = db.scalars(select(SalesOrder).where(_phone_col(SalesOrder.customer_phone) == key)).all()
+    orders = db.scalars(select(SalesOrder).where(_phone_col(SalesOrder.customer_phone) == key, SalesOrder.parent_id.is_(None))).all()
     gstins = {o.gstin.upper() for o in orders if o.gstin}
     gstins |= {i.customer_gstin.upper() for i in db.scalars(
         select(Invoice).where(_phone_col(Invoice.customer_phone) == key)) if i.customer_gstin}
     if gstins:  # same GSTIN, another number
         seen = {o.id for o in orders}
-        orders += [o for o in db.scalars(select(SalesOrder).where(func.upper(SalesOrder.gstin).in_(gstins)))
+        orders += [o for o in db.scalars(select(SalesOrder).where(func.upper(SalesOrder.gstin).in_(gstins), SalesOrder.parent_id.is_(None)))
                    if o.id not in seen]
     orders = [o for o in orders if not _is_draft(o)]
     oids = [o.id for o in orders]

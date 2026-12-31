@@ -534,6 +534,8 @@ def create(db: Session, user: User, data: dict, *, ip: str | None, move_from: In
             raise ForbiddenError("Only the order's salesperson, management or the Boss can bill this order.")
         if order.stage == "cancelled":
             raise ServiceError("This order was cancelled.")
+        if order.parent_id is not None:  # v2.108: a part is billed on its main order
+            raise ServiceError("This is a part of a bigger order. Make the bill on the main order.")
         dc = data.get("delivery_charges")
         if dc and dc in order_svc.DELIVERY_CHARGES and dc != order.delivery_charges:  # v2.85: chosen on the bill page
             old_dc = order.delivery_charges
@@ -947,7 +949,7 @@ def listing(db: Session, user: User, *, q: str | None, business: str | None, sta
 def unbilled_orders(db: Session, user: User) -> list[SalesOrder]:
     """For the salesperson's dashboard: their approved orders that have no bill yet."""
     stmt = select(SalesOrder).where(
-        SalesOrder.stage.notin_(("sales", "management", "cancelled")),
+        SalesOrder.stage.notin_(("sales", "management", "cancelled")), SalesOrder.parent_id.is_(None),  # v2.108: parts are billed on the main order
         ~SalesOrder.id.in_(select(Invoice.order_id).where(Invoice.status == "issued", Invoice.order_id.is_not(None))),
     )
     if not is_manager(user):

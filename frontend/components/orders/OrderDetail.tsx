@@ -216,6 +216,9 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
 
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
 
+      {/* v2.108: product-wise work — main order and its parts */}
+      {o.parts_info && <PartsBox info={o.parts_info} current={o.id} base={base} />}
+
       {/* v2.51: inactive in design (client not responding) */}
       {o.inactive_info && (o.inactive_info.inactive || o.inactive_info.can_mark || o.inactive_info.can_respond) && (
         <InactiveBox info={o.inactive_info} onMark={() => setDialog("inactive")} onActivate={() => setDialog("active")}
@@ -1066,5 +1069,46 @@ function TextDialog({ title, label, hint, min, button, onClose, onSave }: {
         {hint && <p className="text-xs text-slate-500">{hint}</p>}
       </div>
     </Modal>
+  );
+}
+
+
+/** v2.108: the main order and its parts — where each product is now. Money, bill and dispatch are on the main order. */
+function PartsBox({ info, current, base }: { info: NonNullable<Order["parts_info"]>; current: number; base: string }) {
+  return (
+    <Card className="mb-4 border-sky-200 bg-sky-50/40 p-4">
+      <h2 className="mb-1 text-sm font-semibold text-slate-900">
+        {info.is_part
+          ? <>Part {info.part_no} of order <Link href={`${base}/${info.main_id}`} className="text-navy-700 underline">{info.main_code}</Link></>
+          : <>This order is being made in {info.count + 1} parts</>}
+      </h2>
+      <p className="mb-2 text-xs text-slate-600">
+        {info.is_part
+          ? "Only these products are made in this part. Payments, the bill and changes to the order are on the main order; everything is dispatched together from the main order."
+          : "Products whose design was approved went on ahead. Payments and the bill are on this order; it is dispatched once every part is packed."}
+      </p>
+      <ul className="divide-y divide-sky-100 text-sm">
+        {info.jobs.map((j) => (
+          <li key={j.id} className="flex flex-wrap items-center justify-between gap-2 py-1.5">
+            <span>
+              {j.id === current
+                ? <b>{j.order_code}</b>
+                : <Link href={`${base}/${j.id}`} className="font-medium text-navy-700 underline">{j.order_code}</Link>}
+              {j.is_main && <span className="ml-1 text-xs text-slate-500">(main)</span>}
+              <span className="ml-2 text-slate-700">{j.products}</span>
+            </span>
+            <span className="text-xs text-slate-600">{j.stage_label} · {j.status_label}</span>
+          </li>
+        ))}
+      </ul>
+      {info.is_part && info.main_items.length > 0 && (
+        <details className="mt-2 text-xs text-slate-600">
+          <summary className="cursor-pointer">Full order: {info.main_items.length} products</summary>
+          <ul className="mt-1 list-disc pl-5">
+            {info.main_items.map((it, i) => <li key={i}>{it.label}{it.part_code ? ` — ${it.part_code}` : ""}</li>)}
+          </ul>
+        </details>
+      )}
+    </Card>
   );
 }

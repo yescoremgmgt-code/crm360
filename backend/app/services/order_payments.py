@@ -40,6 +40,7 @@ FINAL_STAGES = ("packaging", "dispatch", "completed")
 def pick_checkpoint(user: User, rows: list[OrderPayment], o: SalesOrder, chosen: str | None) -> str:
     """v2.43: the Boss may say which payment this is (advance / 2nd / final) — e.g. for orders whose stage he set
     directly. Everyone else (and the Boss when he doesn't choose) gets the automatic one from the order's stage."""
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if chosen:
         if not base.has_role(user, "management"):  # v2.45.1: the Boss, Satish and Lalan
             raise ForbiddenError("Only the Boss, Satish Sir or Lalan Sir choose which payment this is.")
@@ -60,7 +61,14 @@ def is_verifier(user: User) -> bool:
     return base.is_admin(user) or base.has_role(user, "accounts") or base.has_role(user, "management")
 
 
+def _root(o: SalesOrder) -> SalesOrder:
+    from app.services.order_parts import root
+
+    return root(o)
+
+
 def can_add(user: User, o: SalesOrder) -> bool:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     return o.stage != "cancelled" and (
         base.is_admin(user) or o.salesperson_id == user.id or base.has_role(user, "management"))
 
@@ -80,6 +88,7 @@ def verifiers(db: Session) -> list[User]:
 # ----------------------------------------------------------------------------- state
 
 def payments(db: Session, o: SalesOrder) -> list[OrderPayment]:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     return list(db.scalars(
         select(OrderPayment).where(OrderPayment.order_id == o.id)
         .options(selectinload(OrderPayment.file), selectinload(OrderPayment.added_by),
@@ -100,6 +109,7 @@ def _counted(rows: list[OrderPayment], verified_only: bool) -> list[OrderPayment
 
 
 def satisfied(rows: list[OrderPayment], o: SalesOrder, cp: str, *, verified_only: bool) -> bool:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     use = _counted(rows, verified_only)
     total = sum((p.amount for p in use), Decimal("0"))
     amount = o.amount_total
@@ -115,6 +125,7 @@ def next_checkpoint(rows: list[OrderPayment], o: SalesOrder) -> str:
 
     v2.34: a stage can be paid in several parts, so every payment goes under its stage (no more "Extra payment").
     """
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if o.stage in ADVANCE_STAGES:
         return "advance"
     if o.stage in SECOND_STAGES:
@@ -149,6 +160,7 @@ def part_labels(rows: list[OrderPayment]) -> dict[int, str]:
 
 
 def summary(db: Session, o: SalesOrder, user: User | None = None, rows: list[OrderPayment] | None = None) -> dict:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     rows = payments(db, o) if rows is None else rows
     received = sum((p.amount for p in rows if p.status != "rejected"), Decimal("0"))
     verified = sum((p.amount for p in rows if p.status == "verified"), Decimal("0"))
@@ -214,6 +226,7 @@ def _money(v: Decimal | None) -> str:
 # ----------------------------------------------------------------------------- gates (called from the order steps)
 
 def require_attached_for_submit(db: Session, o: SalesOrder) -> None:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later:  # v2.37: credit order — no payment needed (the amount still is, for "Payment due")
         if not o.is_old and (o.amount_total is None or o.amount_total <= 0):
             raise ServiceError("Enter the order amount before submitting (Amount section).", field="amount_total")
@@ -228,6 +241,7 @@ def require_attached_for_submit(db: Session, o: SalesOrder) -> None:
 # order moves on once the proof is attached. Only the bill waits: it needs the full amount verified (final payment).
 
 def require_verified_advance(db: Session, o: SalesOrder) -> None:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later:  # v2.37: credit order — paid later
         return
     if not satisfied(payments(db, o), o, "advance", verified_only=False):  # v2.58: attached is enough
@@ -235,6 +249,7 @@ def require_verified_advance(db: Session, o: SalesOrder) -> None:
 
 
 def require_attached_second(db: Session, o: SalesOrder) -> None:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later:  # v2.37: credit order — paid later
         return
     if not satisfied(payments(db, o), o, "second", verified_only=False):
@@ -242,6 +257,7 @@ def require_attached_second(db: Session, o: SalesOrder) -> None:
 
 
 def require_verified_second(db: Session, o: SalesOrder) -> None:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later:  # v2.37: credit order — paid later
         return
     if not satisfied(payments(db, o), o, "second", verified_only=False):  # v2.58: attached is enough
@@ -249,6 +265,7 @@ def require_verified_second(db: Session, o: SalesOrder) -> None:
 
 
 def require_verified_final(db: Session, o: SalesOrder) -> None:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later:  # v2.37: credit order — paid later
         return
     rows = payments(db, o)
@@ -262,6 +279,8 @@ def require_verified_final(db: Session, o: SalesOrder) -> None:
 
 def after_packaging_completed(db: Session, user: User, o: SalesOrder) -> None:
     """Packaging is done: if the order isn't fully paid, ask the salesperson for the final payment."""
+    if o.parent_id is not None:
+        return  # v2.108: a part waits with its main order; the main order asks
     rows = payments(db, o)
     if satisfied(rows, o, "final", verified_only=False):
         return
@@ -278,6 +297,7 @@ def after_packaging_completed(db: Session, user: User, o: SalesOrder) -> None:
 async def add(db: Session, user: User, o: SalesOrder, upload: UploadFile | None, *, amount: Decimal, mode: str,
               paid_on: date, reference: str | None, note: str | None, ip: str | None,
               checkpoint: str | None = None) -> OrderPayment:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if not can_add(user, o):
         raise ForbiddenError("Only the order's salesperson, management or the Boss can add payments.")
     if upload is None:
@@ -616,7 +636,7 @@ def to_check(db: Session, user: User) -> list[dict]:
 
 def needed(db: Session, user: User) -> list[dict]:
     """The salesperson's orders waiting for a payment proof from them (or with a rejected proof)."""
-    stmt = select(SalesOrder).where(SalesOrder.stage.in_(("sales", "management", "sales_review", "packaging")))
+    stmt = select(SalesOrder).where(SalesOrder.stage.in_(("sales", "management", "sales_review", "packaging")), SalesOrder.parent_id.is_(None))
     if not base.is_admin(user):
         stmt = stmt.where(SalesOrder.salesperson_id == user.id)
     out = []
@@ -786,6 +806,7 @@ def set_no_proof_enabled(db: Session, user: User, enabled: bool, *, ip: str | No
 
 def can_add_no_proof(db: Session, user: User, o: SalesOrder) -> bool:
     """The Boss, Satish and Lallan (management), while the option is switched on."""
+    o = _root(o)  # v2.108: a part uses its main order's payments
     return (o.stage not in ("completed", "cancelled") and base.has_role(user, "management")
             and no_proof_enabled(db))
 
@@ -793,6 +814,7 @@ def can_add_no_proof(db: Session, user: User, o: SalesOrder) -> bool:
 def add_without_proof(db: Session, user: User, o: SalesOrder, *, amount: Decimal, mode: str, paid_on: date,
                       reference: str | None, reason: str, ip: str | None,
                       checkpoint: str | None = None) -> OrderPayment:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if not no_proof_enabled(db):
         raise ForbiddenError("Payments without proof are switched off. Attach a proof instead.")
     if not can_add_no_proof(db, user, o):
@@ -834,10 +856,12 @@ def add_without_proof(db: Session, user: User, o: SalesOrder, *, amount: Decimal
 
 def can_set_pay_later(user: User, o: SalesOrder) -> bool:
     """Only the Boss, Satish Sir and Lallan Sir (management) decide."""
+    o = _root(o)  # v2.108: a part uses its main order's payments
     return o.stage != "cancelled" and (base.is_admin(user) or base.has_role(user, "management"))
 
 
 def set_pay_later(db: Session, user: User, o: SalesOrder, on: bool, reason: str | None, *, ip: str | None) -> SalesOrder:
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if not can_set_pay_later(user, o):
         raise ForbiddenError("Only the Boss, Satish Sir and Lallan Sir can make an order a credit order.")
     if bool(o.pay_later) == on:
@@ -845,6 +869,9 @@ def set_pay_later(db: Session, user: User, o: SalesOrder, on: bool, reason: str 
     reason = (reason or "").strip()[:500] or None
     o.pay_later = on
     o.pay_later_reason, o.pay_later_by_id, o.pay_later_at = (reason, user.id, utcnow()) if on else (None, None, None)
+    from app.services.order_parts import sync_parts
+
+    sync_parts(db, o)  # v2.108
     base._event(db, o, user, "order.pay_later_on" if on else "order.pay_later_off", remarks=reason, ip=ip,
                 changes=[{"field": "pay_later", "label": "Payment", "old": "normal" if on else "later (credit)",
                           "new": "later (credit)" if on else "normal"}])
@@ -858,6 +885,7 @@ def set_pay_later(db: Session, user: User, o: SalesOrder, on: bool, reason: str 
 
 def due_amount(db: Session, o: SalesOrder) -> Decimal | None:
     """What a credit order still owes (payments added and not rejected count as received)."""
+    o = _root(o)  # v2.108: a part uses its main order's payments
     if not o.pay_later or o.amount_total is None or o.amount_total <= 0:
         return None
     received = sum((p.amount for p in payments(db, o) if p.status != "rejected"), Decimal("0"))

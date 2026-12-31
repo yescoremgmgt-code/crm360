@@ -223,7 +223,7 @@ def matches(db: Session, gstin: str | None, name: str | None) -> list[dict]:
     if not conds:
         return []
     found: dict[str, dict] = {}
-    for o in db.scalars(select(SalesOrder).where(or_(*conds), SalesOrder.stage != "cancelled")
+    for o in db.scalars(select(SalesOrder).where(or_(*conds), SalesOrder.stage != "cancelled", SalesOrder.parent_id.is_(None))
                         .order_by(SalesOrder.created_at.desc()).limit(100)):
         key = digits10(o.customer_phone)
         if len(key) < 7:

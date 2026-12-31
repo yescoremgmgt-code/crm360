@@ -863,3 +863,85 @@ def send_back_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: 
                  title=f"Sent back before plate — {o.order_code}: {o.customer_name}",
                  body=reason, order=o, actor=user)
     return o
+
+
+# ----------------------------------------------------------------------------- v2.107: plate e-mail failed → send again
+# (Boss, 31 Dec 2026) A plate e-mail bounced (usually a wrong vendor address) but the order had already moved to
+# Production. The Boss, Lallan Sir or the Designer In-charge puts it straight back into "Ready to send plate" — no new
+# final copy approval — as long as production hasn't started.
+
+def _can_resend_role(user: User) -> bool:
+    lallan = base.has_role(user, "plate") and not any(r in (user.work_roles or []) for r in DESIGN_ROLES)
+    return base.is_admin(user) or lallan or base.is_design_incharge(user)
+
+
+def _last_plate_email(db: Session, o: SalesOrder):
+    from app.models import OrderEvent
+
+    return db.scalar(select(OrderEvent).where(OrderEvent.order_id == o.id, OrderEvent.action == "order.plate_emailed")
+                     .order_by(OrderEvent.id.desc()).limit(1))
+
+
+def _resend_blocker(db: Session, o: SalesOrder) -> str | None:
+    """Why this order can't go back to 'Ready to send plate' (None = it can)."""
+    if o.stage != "production" or o.plate_status != "sent":
+        return "Only an order that went to Production with the plate e-mail can be sent again."
+    if _last_plate_email(db, o) is None:
+        return "This plate wasn't sent by e-mail."
+    started = [PROCESSES[p.process]["label"] for p in processes(db, o)
+               if p.status not in PLANNING and p.status != NOT_REQUIRED]
+    if started:
+        return f"Production has already started ({', '.join(started)}). Use Set stage instead."
+    return None
+
+
+def can_resend_plate(db: Session, user: User, o: SalesOrder) -> bool:
+    return _can_resend_role(user) and _resend_blocker(db, o) is None
+
+
+def resend_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: str | None) -> SalesOrder:
+    if not _can_resend_role(user):
+        raise ForbiddenError("Only the Boss, Lallan Sir or the Designer In-charge can do this.")
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise ServiceError("Write why the plate must be sent again (e.g. the e-mail bounced).", field="reason")
+    from app.services import plate_team
+
+    todo = [o]
+    ev = _last_plate_email(db, o)
+    p = plate_team.partner(db, o)  # the linked order on the same plate comes back with it if it went in that e-mail
+    if p is not None and p.stage == "production" and _resend_blocker(db, p) is None:
+        pev = _last_plate_email(db, p)
+        if ev is not None and pev is not None and (pev.details or {}).get("gmail_id") == (ev.details or {}).get("gmail_id"):
+            todo.append(p)
+    for x in todo:
+        why = _resend_blocker(db, x)
+        if why:
+            raise ServiceError(f"{x.order_code}: {why}")
+        xev = _last_plate_email(db, x)
+        printer = ((xev.details or {}).get("printer") if xev else None)
+        for pr in processes(db, x):  # undo the printer the e-mail filled in (only while nothing started)
+            if pr.process == "printing" and pr.status == "pending" and printer and pr.vendor_name == printer:
+                pr.vendor_id = pr.vendor_name = pr.vendor_contact = None
+        before = (x.stage, x.stage_status)
+        old_vendor = x.plate_vendor_name
+        x.stage, x.stage_status = "plate", READY_TO_SEND
+        x.plate_status = "pending"
+        x.plate_sent_at = x.plate_started_at = None
+        x.plate_vendor_id = x.plate_vendor_name = None
+        x.plate_vendor_sent_on = None
+        x.plate_sent_backdated = False
+        x.production_started_at = None
+        x.delay_alerted_at = None
+        base._event(db, x, user, "order.plate_resend", remarks=reason, frm=before, ip=ip,
+                    details={"vendor": old_vendor, "email": (xev.details or {}).get("email") if xev else None,
+                             "with": [y.order_code for y in todo if y is not x]})
+    to = {u.id for u in base.people_with_role(db, "designer_incharge")} | ({plate_team.owner_id(o)} - {None})
+    to.discard(user.id)
+    codes = " + ".join(x.order_code for x in todo)
+    base._notify(db, list(to), type="order.plate",
+                 title=f"Plate e-mail failed — send again: {codes}",
+                 body=f"{o.customer_name}: {reason} (by {user.full_name}). Back in 'Ready to send plate'. "
+                      "Check the plate vendor's e-mail address before sending.", order=o, actor=user)
+    db.flush()
+    return o

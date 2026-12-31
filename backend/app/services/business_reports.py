@@ -58,10 +58,10 @@ def sales(db: Session, start: date, end: date) -> dict:
     lo, hi = _bounds(start, end)
     names = _names(db)
     submitted = list(db.scalars(select(SalesOrder).options(selectinload(SalesOrder.items))
-                                .where(SalesOrder.submitted_at >= lo, SalesOrder.submitted_at < hi)))
-    completed = list(db.scalars(select(SalesOrder).where(SalesOrder.completed_at >= lo, SalesOrder.completed_at < hi)))
-    cancelled = list(db.scalars(select(SalesOrder).where(SalesOrder.cancelled_at >= lo, SalesOrder.cancelled_at < hi)))
-    open_now = list(db.scalars(select(SalesOrder).where(SalesOrder.stage.notin_(CLOSED),
+                                .where(SalesOrder.submitted_at >= lo, SalesOrder.submitted_at < hi, SalesOrder.parent_id.is_(None))))
+    completed = list(db.scalars(select(SalesOrder).where(SalesOrder.completed_at >= lo, SalesOrder.completed_at < hi, SalesOrder.parent_id.is_(None))))
+    cancelled = list(db.scalars(select(SalesOrder).where(SalesOrder.cancelled_at >= lo, SalesOrder.cancelled_at < hi, SalesOrder.parent_id.is_(None))))
+    open_now = list(db.scalars(select(SalesOrder).where(SalesOrder.stage.notin_(CLOSED), SalesOrder.parent_id.is_(None),
                                                         ~((SalesOrder.stage == "sales") & (SalesOrder.stage_status == "draft")))))
     recv = _received(db, [o.id for o in submitted])
 
@@ -176,7 +176,7 @@ def payments(db: Session, start: date, end: date) -> dict:
         r["verified" if p.status == "verified" else "pending"] += p.amount
 
     # Outstanding balances now (all open or completed orders with an amount)
-    due_orders = list(db.scalars(select(SalesOrder).where(SalesOrder.stage != "cancelled", SalesOrder.amount_total > 0,
+    due_orders = list(db.scalars(select(SalesOrder).where(SalesOrder.stage != "cancelled", SalesOrder.amount_total > 0, SalesOrder.parent_id.is_(None),
                                                           ~((SalesOrder.stage == "sales") & (SalesOrder.stage_status == "draft")))))
     recv = _received(db, [o.id for o in due_orders])
     today = datetime.now(_tz()).date()

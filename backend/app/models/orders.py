@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     Numeric,
     Sequence,
+    SmallInteger,
     String,
     Text,
     text,
@@ -26,6 +27,7 @@ order_number_seq = Sequence("sales_order_number_seq", start=1)
 ORDER_CODE_SQL = (
     "'SO-' || CASE WHEN order_number < 10000 "
     "THEN lpad(order_number::text, 4, '0') ELSE order_number::text END"
+    " || CASE WHEN part_no IS NULL THEN '' ELSE '-' || part_no::text END"  # v2.108: parts SO-0341-1
 )
 
 
@@ -56,6 +58,9 @@ class SalesOrder(Base):
         Integer, order_number_seq, nullable=False, server_default=order_number_seq.next_value()
     )
     order_code: Mapped[str] = mapped_column(String(20), Computed(ORDER_CODE_SQL, persisted=True))
+    # v2.108 (Boss, 31 Dec 2026): product-wise work — a PART of a main order (its approved products went on ahead)
+    parent_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="RESTRICT"))
+    part_no: Mapped[int | None] = mapped_column(SmallInteger)
     stage: Mapped[str] = mapped_column(String(30), nullable=False, server_default=text("'sales'"), default="sales")
     stage_status: Mapped[str] = mapped_column(String(40), nullable=False, server_default=text("'draft'"), default="draft")
     priority: Mapped[str] = mapped_column(String(10), nullable=False, server_default=text("'normal'"), default="normal")
@@ -261,7 +266,8 @@ class SalesOrder(Base):
     gst_total: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     # v2.12: the products of the order (product 1 first)
     items: Mapped[list["OrderItem"]] = relationship(
-        back_populates="order", order_by="OrderItem.position", cascade="all, delete-orphan"
+        back_populates="order", order_by="OrderItem.position", cascade="all, delete-orphan",
+        foreign_keys="OrderItem.order_id",
     )
 
 
@@ -297,7 +303,10 @@ class OrderItem(_ItemColumns, Base):
     taxable: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     gst: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
     line_total: Mapped[Decimal | None] = mapped_column(Numeric(14, 2))
-    order: Mapped[SalesOrder] = relationship(back_populates="items")
+    # v2.108: on a main order — the part this product went on in; on a part — the main order's product it copies
+    part_order_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="SET NULL"))
+    source_item_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("order_items.id", ondelete="SET NULL"))
+    order: Mapped[SalesOrder] = relationship(back_populates="items", foreign_keys=[order_id])
     design: Mapped["OrderItemDesign | None"] = relationship(uselist=False, cascade="all, delete-orphan")  # v2.28
 
 

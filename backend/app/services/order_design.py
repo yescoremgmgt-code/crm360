@@ -61,7 +61,8 @@ def _office_hours(dt: datetime) -> bool:
 # ----------------------------------------------------------------------------- v2.28: designs per product
 
 def items_of(o: SalesOrder) -> list[OrderItem]:
-    return sorted(o.items or [], key=lambda it: it.position)
+    # v2.108: a main order's products that already went on as a part are no longer worked on here
+    return sorted([it for it in (o.items or []) if it.part_order_id is None], key=lambda it: it.position)
 
 
 def item_label(it: OrderItem) -> str:
@@ -205,14 +206,19 @@ def design_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
         "decide_permission": base.has_role(user, "design_escalation"),
         "sales_review": (o.salesperson_id == user.id or base.is_admin(user)) and o.stage == "sales_review",
         "change_designer": base.manages_designers(user) and o.stage in ("design", "designing"),  # v2.52 + in-charge
+        # v2.108: send the approved products on to sales review (product-wise work)
+        "send_to_review": (designer or base.is_design_incharge(user)) and in_design
+        and _any(o, lambda d: d is not None and d.status == "approved"),
     }
 
 
 # ----------------------------------------------------------------------------- loading
 
 def overview(db: Session, o: SalesOrder) -> dict:
+    # v2.108: a part shows its main order's calls and proofs (they were made there), then its own
+    ids = [o.id] + ([o.parent_id] if o.parent_id else [])
     calls = db.scalars(
-        select(OrderCall).options(selectinload(OrderCall.designer)).where(OrderCall.order_id == o.id).order_by(OrderCall.called_at)
+        select(OrderCall).options(selectinload(OrderCall.designer)).where(OrderCall.order_id.in_(ids)).order_by(OrderCall.called_at)
     ).all()
     versions = db.scalars(
         select(OrderDesignVersion)
@@ -222,9 +228,14 @@ def overview(db: Session, o: SalesOrder) -> dict:
             selectinload(OrderDesignVersion.sent_by),
             selectinload(OrderDesignVersion.result_by),
         )
-        .where(OrderDesignVersion.order_id == o.id)
-        .order_by(OrderDesignVersion.version_no)
+        .where(OrderDesignVersion.order_id.in_(ids))
+        .order_by(OrderDesignVersion.sent_at, OrderDesignVersion.version_no)
     ).all()
+    if o.parent_id:  # only the main order's proofs of this part's products
+        src = {it.source_item_id for it in o.items or [] if it.source_item_id}
+        mine = {it.design.approved_version_id for it in o.items or [] if it.design is not None}
+        versions = [v for v in versions if v.order_id == o.id or v.id in mine or not v.item_ids
+                    or src.intersection(v.item_ids or [])]
     perms = db.scalars(
         select(OrderDesignPermission)
         .options(selectinload(OrderDesignPermission.requested_by), selectinload(OrderDesignPermission.decided_by))

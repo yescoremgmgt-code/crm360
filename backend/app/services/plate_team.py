@@ -148,7 +148,9 @@ def unlink(db: Session, user: User, o: SalesOrder, *, ip: str | None) -> None:
 
 
 def products_hint(o: SalesOrder) -> dict:
-    n = max(1, len(o.items or [])) if hasattr(o, "items") else 1
+    from app.services.order_parts import work_items
+
+    n = max(1, len(work_items(o))) if hasattr(o, "items") else 1  # v2.108
     return {"products": n, "proofs": (n + 1) // 2, "left_to_pair": n % 2}
 
 

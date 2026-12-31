@@ -42,7 +42,9 @@ def ready_orders(db: Session, user: User) -> list[SalesOrder]:
 def _spec(o: SalesOrder) -> list[str]:
     from app.services import order_items
 
-    items = list(o.items) or [order_items.from_order(o)]
+    from app.services.order_parts import work_items
+
+    items = work_items(o) or [order_items.from_order(o)]  # v2.108: a main order's products that went in a part are left out
     out = []
     for it in items:
         g = (lambda k: it.get(k)) if isinstance(it, dict) else (lambda k, it=it: getattr(it, k, None))

@@ -47,8 +47,71 @@ export function DesignPanel({ order, meta, onOrder }: { order: Order; meta: Orde
       {data && (order.stage !== "design" || data.versions.length > 0 || order.can.design_update) && (
         <DesignCard order={order} data={data} run={run} />
       )}
+      {order.can.send_to_review && data && <SendToReviewCard order={order} data={data} run={run} />}
       {order.can.sales_review && data && <SalesReviewCard order={order} data={data} run={run} />}
     </div>
+  );
+}
+
+/** v2.108: product-wise work — approved products go on to sales review without waiting for the others. */
+function SendToReviewCard({ order, data, run }: { order: Order; data: DesignOverview; run: Run }) {
+  const items = data.items ?? [];
+  const approved = items.filter((it) => it.status === "approved");
+  const others = items.filter((it) => it.status !== "approved");
+  const [pick, setPick] = useState<number[]>(() => approved.map((it) => it.id));
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  useEffect(() => setPick(approved.map((it) => it.id)), [approved.map((it) => it.id).join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!approved.length) return null;
+  const all = pick.length === items.length;
+  async function go() {
+    setBusy(true);
+    setDone(null);
+    const before = new Set((order.parts_info?.jobs ?? []).map((j) => j.order_code));
+    try {
+      let made = "";
+      await run(async () => {
+        const o = await ordersService.sendToReview(order.id, pick);
+        made = (o.parts_info?.jobs ?? []).map((j) => j.order_code).find((c) => !before.has(c)) ?? "";
+        return o;
+      });
+      setDone(made ? `Sent to the salesperson for review as ${made}.` : "Sent to the salesperson for review.");
+    } catch {
+      /* shown above */
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="border-emerald-200 p-5">
+      <h2 className="mb-1 text-base font-semibold text-slate-900">Send approved products to sales review</h2>
+      <p className="mb-3 text-sm text-slate-600">
+        No need to wait for every product. The approved products you tick go on to the salesperson&apos;s review now
+        {others.length ? <> as a <b>part</b> of this order (e.g. {order.order_code}-1); the others stay here in design.</> : "."}
+        {" "}Each part then goes through final copy, plate and production on its own; the whole order is dispatched together.
+      </p>
+      <div className="mb-3 flex flex-wrap gap-2">
+        {approved.map((it) => (
+          <label key={it.id} className={cx("inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm",
+            pick.includes(it.id) ? "border-emerald-500 bg-emerald-50 text-emerald-900" : "border-slate-300 text-slate-700")}>
+            <input type="checkbox" checked={pick.includes(it.id)}
+              onChange={(e) => setPick((p) => (e.target.checked ? [...p, it.id] : p.filter((x) => x !== it.id)))} />
+            {it.label}
+          </label>
+        ))}
+        {others.map((it) => (
+          <span key={it.id} className="inline-flex items-center gap-1.5 rounded-full border border-dashed border-slate-300 px-3 py-1 text-sm text-slate-400">
+            {it.label} · still in design
+          </span>
+        ))}
+      </div>
+      {done && <div className="mb-3"><Alert tone="green">{done}</Alert></div>}
+      <div className="flex justify-end">
+        <Button loading={busy} disabled={busy || !pick.length} onClick={() => void go()}>
+          {all ? "Send the order to sales review" : `Send ${pick.length} product${pick.length > 1 ? "s" : ""} to sales review`}
+        </Button>
+      </div>
+    </Card>
   );
 }
 

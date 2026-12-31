@@ -119,7 +119,7 @@ def dashboard(db: Session, user: User, *, month: str | None = None, include_old:
                                                                                  | SalesOrder.is_old.is_(True))
     if not include_old:
         q = q.where(SalesOrder.is_old.is_(False))
-    q = q.where(SalesOrder.stage != "cancelled", SalesOrder.order_type == "printing")  # v2.54: printing only
+    q = q.where(SalesOrder.stage != "cancelled", SalesOrder.order_type == "printing", SalesOrder.parent_id.is_(None))  # v2.54 / v2.108
     orders = db.scalars(q).all()
     ids = [o.id for o in orders]
     pays: dict[int, list[OrderPayment]] = {}

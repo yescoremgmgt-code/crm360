@@ -91,10 +91,7 @@ export function AdSetReport({ base }: { base: "/admin/lead-reports" | "/employee
                       {a.whatsapp_number && <div className="text-xs text-slate-500">WhatsApp {a.whatsapp_number}{a.whatsapp_holder && ` · ${a.whatsapp_holder}`}</div>}
                     </td>
                     <td className="px-3 py-2 text-right tabular-nums">{rupees(a.daily_budget)}</td>
-                    <td className="px-3 py-2 text-right tabular-nums">
-                      {a.days_run}
-                      {a.days_over_budget > 0 && <span className="block text-xs text-amber-700" title="Days the spend was above the daily budget">⚠ {a.days_over_budget} over budget</span>}
-                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums">{a.days_run}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{rupees(a.spend)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{a.leads}</td>
                     <td className="px-3 py-2 text-right font-semibold tabular-nums">{cplText(a.spend, a.leads, a.cpl)}</td>
@@ -192,12 +189,11 @@ function DayDetail({ a }: { a: AdSetPerf }) {
           </thead>
           <tbody>
             {a.days.map((d) => {
-              const over = n(d.budget) !== null && (n(d.spend) ?? 0) > (n(d.budget) as number);
               return (
                 <tr key={d.report_date} className="border-t border-slate-200">
                   <td className="py-1 pr-3 text-slate-700">{dayLabel(d.report_date)}</td>
                   <td className="py-1 pr-3 text-right tabular-nums">{rupees(d.budget)}</td>
-                  <td className={cx("py-1 pr-3 text-right tabular-nums", over && "font-semibold text-amber-700")}>{rupees(d.spend)}{over && " ⚠"}</td>
+                  <td className="py-1 pr-3 text-right tabular-nums">{rupees(d.spend)}</td>
                   <td className="py-1 pr-3 text-right tabular-nums">{d.leads ?? "—"}</td>
                   <td className="py-1 pr-3 text-right tabular-nums">{d.leads === null ? "—" : cplText(d.spend, d.leads, d.cpl)}</td>
                   <td className="py-1 pr-3">{d.quality ? <Badge tone={QUALITY_TONE[d.quality]}>{d.quality_label}</Badge> : <span className="text-slate-400">—</span>}{d.analysed !== null && <span className="ml-1 text-slate-500">({d.analysed})</span>}</td>

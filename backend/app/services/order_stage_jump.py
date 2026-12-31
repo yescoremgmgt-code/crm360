@@ -52,7 +52,15 @@ def options(o: SalesOrder) -> list[dict]:
     at = FLOW.index(o.stage)
     return [{"stage": k, "label": v, "needs_designer": k in NEEDS_DESIGNER,
              "direction": "forward" if FLOW.index(k) > at else "back"}
-            for k, v in TARGETS.items() if FLOW.index(k) != at]
+            for k, v in TARGETS.items() if FLOW.index(k) != at and _part_ok(o, k)]
+
+
+PART_TARGETS = ("designing", "sales_review", "plate", "production", "packaging")
+
+
+def _part_ok(o: SalesOrder, target: str) -> bool:
+    """v2.108: a part only moves between design and packaging; it is dispatched with its main order."""
+    return o.parent_id is None or target in PART_TARGETS
 
 
 def move_back(db: Session, user: User, o: SalesOrder, target: str, *, designer_id: int | None,
@@ -141,8 +149,9 @@ def set_stage(db: Session, user: User, o: SalesOrder, target: str, *, designer_i
         raise ForbiddenError("Only the Boss, Satish Sir or Lalan Sir can set an order's stage directly.")
     if o.stage == "cancelled":
         raise ServiceError("This order is cancelled.")
-    if target not in TARGETS:
-        raise ServiceError("Choose the stage the order is at now.", field="stage")
+    if target not in TARGETS or not _part_ok(o, target):
+        raise ServiceError("Choose the stage the order is at now." if target not in TARGETS else
+                           "A part goes no further than packaging — it is dispatched with its main order.", field="stage")
     if o.stage not in FLOW or FLOW.index(target) == FLOW.index(o.stage):
         raise ServiceError("The order is already at this stage.", field="stage")
     if FLOW.index(target) < FLOW.index(o.stage):  # v2.51: backwards
@@ -160,6 +169,10 @@ def set_stage(db: Session, user: User, o: SalesOrder, target: str, *, designer_i
     if dispatch_date and dispatch_date > today():
         raise ServiceError("The dispatch date can't be in the future.", field="dispatch_date")
 
+    if o.parent_id is None and FLOW.index(target) >= FLOW.index("dispatch"):
+        from app.services.order_parts import require_parts_packed
+
+        require_parts_packed(db, o)  # v2.108: the whole order goes together
     now = utcnow()
     before = (o.stage, o.stage_status)
     at = lambda s: FLOW.index(target) >= FLOW.index(s)  # noqa: E731 — "the order has reached stage s"
@@ -229,6 +242,10 @@ def set_stage(db: Session, user: User, o: SalesOrder, target: str, *, designer_i
                 details={"to": TARGETS[target], "skipped": skipped,
                          "designer": designer.full_name if designer else None,
                          "dispatch_date": dispatch_date.isoformat() if dispatch_date else None})
+    if o.parent_id is None and target == "completed":
+        from app.services.order_parts import follow_main
+
+        follow_main(db, user, o, ip=ip)  # v2.108
     return o
 
 

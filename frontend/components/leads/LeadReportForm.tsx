@@ -404,7 +404,6 @@ export function LeadReportForm({ base, day }: { base: "/admin/lead-reports" | "/
                     const p = live.parsed[i];
                     const warn = p.l === 0 && p.s > 0;
                     if (r.ad_set_id) {
-                      const over = r.budget != null && r.spend !== "" && p.s > r.budget;
                       return (
                         <tr key={`s${r.ad_set_id}`} className={cx("border-b border-slate-100", !filled(r) && "bg-slate-50/60")}>
                           <td className="px-3 py-1.5" colSpan={2}>
@@ -421,8 +420,7 @@ export function LeadReportForm({ base, day }: { base: "/admin/lead-reports" | "/
                           </td>
                           <td className="px-2 py-1.5">
                             <input aria-label={`${r.name} amount spent`} type="number" min={0} step="0.01" inputMode="decimal" value={r.spend} onChange={(e) => set(i, { spend: e.target.value })}
-                              className={cx("w-28 rounded-md border px-2 py-1.5 text-right", over ? "border-amber-400 bg-amber-50" : "border-slate-300")} />
-                            {over && <span className="block text-xs text-amber-700">⚠ above budget</span>}
+                              className="w-28 rounded-md border border-slate-300 px-2 py-1.5 text-right" />
                           </td>
                           <td className={cx("px-3 py-1.5 text-right tabular-nums", warn ? "font-semibold text-red-700" : "text-slate-700")}>{filled(r) ? cplText(p.s, p.l) : <span className="text-xs text-slate-400">not run</span>}</td>
                           <td className="px-2 py-1.5">
@@ -477,7 +475,6 @@ export function LeadReportForm({ base, day }: { base: "/admin/lead-reports" | "/
                           <div className="font-medium text-slate-900">{r.ad_set_name}</div>
                           <div className="flex flex-wrap items-center gap-x-2 text-xs text-slate-500">
                             <span>{r.business_label} · {r.platform_label}{r.budget != null && ` · budget ${rupees(r.budget)}`}</span>
-                            {r.budget != null && (n(r.spend) ?? 0) > (n(r.budget) ?? 0) && <span className="text-amber-700">⚠ above budget</span>}
                             {(r.reel_links ?? []).map((l, k) => (
                               <a key={l} href={l} target="_blank" rel="noreferrer" title={l} className="inline-flex items-center gap-0.5 font-medium text-navy-700 hover:underline">Reel {k + 1}<ExternalLink className="h-3 w-3" aria-hidden /></a>
                             ))}

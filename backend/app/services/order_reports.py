@@ -106,6 +106,8 @@ def hours_in_stage(o: SalesOrder, now: datetime | None = None) -> float:
 def is_delayed(o: SalesOrder, targets: dict[str, int], now: datetime | None = None) -> bool:
     if o.is_old or getattr(o, "inactive_at", None) is not None:
         return False  # old (backlog) and inactive (v2.51) orders never count as delayed
+    if o.stage_status == "with_main_order":
+        return False  # v2.108: a packed part waits for its main order
     if warning_gate().paused:
         return False  # v2.32: the Boss paused order warnings
     t = targets.get(o.stage, 0)
@@ -141,7 +143,8 @@ def watch_delays(db: Session) -> int:
     rows = db.scalars(
         select(SalesOrder).where(SalesOrder.stage.in_(live), SalesOrder.delay_alerted_at.is_(None), SalesOrder.is_old.is_(False),
                                  SalesOrder.stage_entered_at.is_not(None),
-                                 SalesOrder.inactive_at.is_(None))  # v2.51: inactive orders aren't delayed
+                                 SalesOrder.inactive_at.is_(None),  # v2.51: inactive orders aren't delayed
+                                 SalesOrder.stage_status != "with_main_order")  # v2.108: a packed part just waits
     ).all()
     sent = 0
     for o in rows:
@@ -195,7 +198,7 @@ def pipeline(db: Session, user: User) -> dict:
     week_ago = now - timedelta(days=7)
     completed_week = db.scalar(
         select(func.count()).select_from(
-            base._visible(select(SalesOrder.id).where(SalesOrder.completed_at >= week_ago), user).subquery())
+            base._visible(select(SalesOrder.id).where(SalesOrder.completed_at >= week_ago, SalesOrder.parent_id.is_(None)), user).subquery())
     ) or 0
     return {
         "columns": [{"stage": k, "label": base.STAGES[k], "target_hours": targets.get(k) or None,
@@ -239,7 +242,7 @@ def report(db: Session, user: User, start: date, end: date) -> dict:
     lo, hi = _bounds(start, end)
     targets, now = get_targets(db), utcnow()
     orders = db.scalars(
-        base._visible(select(SalesOrder), user).where(SalesOrder.is_old.is_(False))  # old orders: not in performance reports
+        base._visible(select(SalesOrder), user).where(SalesOrder.is_old.is_(False), SalesOrder.parent_id.is_(None))  # v2.108: no parts; old orders: not in performance reports
         .options(selectinload(SalesOrder.salesperson), selectinload(SalesOrder.designer))
     ).all()
     by_id = {o.id: o for o in orders}

@@ -27,6 +27,8 @@ from app.models import OrderDesignVersion, OrderEvent, OrderFile, OrderProcess, 
 from app.services import order_production as prod
 from app.services import orders as base
 from app.services.errors import ForbiddenError, NotFoundError
+from app.services.order_design import items_of
+from app.services.order_parts import job_product, job_quantity
 
 PREVIEW_TYPES = {"image/png", "image/jpeg", "image/webp", "image/gif", "application/pdf"}
 DESIGN_STAGES = ("design", "designing")
@@ -64,7 +66,8 @@ def can_download(db: Session, user: User, o: SalesOrder, f: OrderFile) -> bool:
 
 def design_version(db: Session, o: SalesOrder) -> OrderDesignVersion | None:
     """The customer-approved version, else the latest one sent."""
-    stmt = select(OrderDesignVersion).options(selectinload(OrderDesignVersion.file)).where(OrderDesignVersion.order_id == o.id)
+    ids = [o.id] + ([o.parent_id] if o.parent_id else [])  # v2.108: a part's approved proof is on its main order
+    stmt = select(OrderDesignVersion).options(selectinload(OrderDesignVersion.file)).where(OrderDesignVersion.order_id.in_(ids))
     if o.approved_version_id:
         v = db.scalar(stmt.where(OrderDesignVersion.id == o.approved_version_id))
         if v:
@@ -77,7 +80,8 @@ def preview_file(db: Session, user: User, order_id: int, version_id: int | None 
     o = base.get_order(db, user, order_id)  # anyone who can open the order can view its design
     if version_id:
         v = db.scalar(select(OrderDesignVersion).options(selectinload(OrderDesignVersion.file))
-                      .where(OrderDesignVersion.id == version_id, OrderDesignVersion.order_id == o.id))
+                      .where(OrderDesignVersion.id == version_id,
+                             OrderDesignVersion.order_id.in_([o.id] + ([o.parent_id] if o.parent_id else []))))
     else:
         v = design_version(db, o)
     if v is None or v.file is None or v.file.deleted_at is not None:
@@ -89,25 +93,26 @@ def preview_file(db: Session, user: User, order_id: int, version_id: int | None 
             raise NotFoundError("That file isn't part of this design.")
     if f.content_type not in PREVIEW_TYPES:
         raise NotFoundError("This design file type can't be shown as a preview.")
-    path = base.order_dir(o.id) / f.stored_filename
+    path = base.order_dir(f.order_id) / f.stored_filename  # v2.108: may be the main order's folder
     if not path.is_file():
         raise NotFoundError("The design file is missing from storage.")
     return o, f, path
 
 
 def _proof_for(o: SalesOrder, v: OrderDesignVersion | None) -> str | None:
-    if v is None or len(o.items) < 2:
-        return None
-    from app.services.order_design import item_label
+    from app.services.order_design import item_label, items_of
 
-    ids = v.item_ids or [it.id for it in o.items]
-    return ", ".join(item_label(it) for it in sorted(o.items, key=lambda x: x.position) if it.id in ids) or None
+    its = items_of(o)  # v2.108: products still worked on here
+    if v is None or len(its) < 2:
+        return None
+    ids = v.item_ids or [it.id for it in its]
+    return ", ".join(item_label(it) for it in its if it.id in ids) or None
 
 
 def _card(o: SalesOrder, v: OrderDesignVersion | None, why: str) -> dict:
     return {
         "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name,
-        "customer_company": o.customer_company, "product": o.product, "quantity": o.quantity, "unit": o.unit,
+        "customer_company": o.customer_company, "product": job_product(o), "quantity": job_quantity(o), "unit": o.unit,
         "delivery_date": o.delivery_date, "stage": o.stage, "stage_label": base.STAGES.get(o.stage, o.stage),
         "why": why, "designer": o.designer.full_name if o.designer else None,
         "version_id": v.id if v else None, "version_no": v.version_no if v else None,
@@ -235,7 +240,7 @@ def designers_board(db: Session, user: User, *, mine: bool = False) -> dict:
     for o in orders:
         v = design_version(db, o)
         job = {
-            "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name, "product": o.product,
+            "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name, "product": job_product(o),
             # v2.19: the board shows customer, order amount and the advance typed in the order
             "amount": str(o.amount_total) if o.amount_total is not None else None,
             "advance": str(o.advance) if o.advance is not None else None,
@@ -246,8 +251,8 @@ def designers_board(db: Session, user: User, *, mine: bool = False) -> dict:
             "rejections": o.design_rejections,
             # v2.28: which product(s) the latest proof is for, and how many products are approved
             "design_for": _proof_for(o, v),
-            "products_approved": sum(1 for it in o.items if it.design is not None and it.design.status == "approved"),
-            "products": len(o.items),
+            "products_approved": sum(1 for it in items_of(o) if it.design is not None and it.design.status == "approved"),
+            "products": len(items_of(o)),
             "version_id": v.id if v and v.file and v.file.content_type in PREVIEW_TYPES else None,
             "overdue": bool(o.stage in DESIGN_STAGES and not o.is_old and o.inactive_at is None
                             and g.due_counts(o.delivery_date, t)),  # v2.32 / v2.51 (design jobs only)
@@ -377,11 +382,11 @@ def plates_board(db: Session, user: User, *, mine: bool = False) -> dict:
             pp = None
         if f is None and pp is not None:
             f = finals.get(pp.id)  # v2.97: the linked order's shared final copy
-        n_items = len(o.items or []) or 1
+        n_items = len(items_of(o)) or 1
         edited = bool(o.plate_edit_changes) and o.plate_edit_ack_at is None
         cards.append({
-            "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name, "product": o.product,
-            "quantity": o.quantity, "unit": o.unit, "delivery_date": o.delivery_date,
+            "order_id": o.id, "order_code": o.order_code, "customer_name": o.customer_name, "product": job_product(o),
+            "quantity": job_quantity(o), "unit": o.unit, "delivery_date": o.delivery_date,
             "designer_id": oid, "designer": dname,
             # v2.97: linked pair, products per proof, edits after design approval
             "pair": {"id": pp.id, "order_code": pp.order_code, "customer_name": pp.customer_name} if pp else None,
@@ -462,7 +467,7 @@ def salesperson_stats(db: Session, user: User) -> dict[int, dict]:
             func.count().filter(SalesOrder.is_old.is_(True)).label("old"),
             func.coalesce(func.sum(case((live, SalesOrder.amount_total), else_=None)), 0).label("value"),
             func.coalesce(func.sum(case((live, SalesOrder.advance), else_=None)), 0).label("advance"),
-        ).group_by(SalesOrder.salesperson_id)
+        ).where(SalesOrder.parent_id.is_(None)).group_by(SalesOrder.salesperson_id)  # v2.108: main orders only
     ).all()
     out: dict[int, dict] = {}
     for r in rows:

@@ -289,6 +289,7 @@ class OrderListItem(BaseModel):
 
 class OrderOut(OrderListItem):
     plate_info: dict | None = None  # v2.97: plate designer, paired order, edits after design approval
+    parts_info: dict | None = None  # v2.108: main order and its parts (product-wise work)
     customer_alt_phone: str | None
     customer_email: str | None
     billing_address: str | None
@@ -591,6 +592,7 @@ class ProductionOverview(BaseModel):
     processes: list[ProcessOut]
     started_at: datetime | None
     completed_at: datetime | None
+    can_resend_plate: bool = False  # v2.107
 
 
 # ----------------------------------------------------------------------------- Phase O4: packaging & dispatch

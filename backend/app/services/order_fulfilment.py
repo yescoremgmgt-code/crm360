@@ -114,7 +114,7 @@ def fulfilment_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
     return {
         "packaging": packer and o.stage == "packaging" and not awaiting,
         "approve_dispatch": packer and awaiting,
-        "dispatch": base.has_role(user, "dispatch") and o.stage == "dispatch",
+        "dispatch": base.has_role(user, "dispatch") and o.stage == "dispatch" and o.parent_id is None,  # v2.108
     }
 
 
@@ -139,6 +139,15 @@ def readiness(o: SalesOrder) -> list[str]:
         missing.append("Specifications are not checked")
     if not o.condition_ok:
         missing.append("Packaging condition is not confirmed")
+    from sqlalchemy.orm import object_session
+
+    db = object_session(o)
+    if db is not None and o.parent_id is None:  # v2.108: the whole order goes together
+        from app.services.order_parts import parts_not_packed
+
+        waiting = parts_not_packed(db, o)
+        if waiting:
+            missing.append("Parts still to be packed: " + ", ".join(p.order_code for p in waiting))
     return missing  # v2.16: the bill is a separate record and is not needed for dispatch
 
 
@@ -214,6 +223,13 @@ def update_packaging(db: Session, user: User, o: SalesOrder, data: dict, *, ip: 
         o.bill_matched_at = now if bill_matches(o) else None
 
     before = (o.stage, o.stage_status)
+    if status == "completed" and o.parent_id is not None:  # v2.108: a part waits with its main order
+        o.packaging_completed_at = now
+        base._event(db, o, user, "order.packaging", changes=changes, ip=ip, details={"status": PACKAGING_STATUSES[status]})
+        from app.services.order_parts import join_main
+
+        join_main(db, user, o, ip=ip)
+        return o
     if status == "completed":
         o.packaging_completed_at = now
         o.dispatch_approval = "pending"
@@ -248,12 +264,17 @@ def decide_dispatch(db: Session, user: User, o: SalesOrder, *, approve: bool, re
         from app.services import order_payments as pay
 
         pay.require_verified_final(db, o)  # v2.9: final payment verified before dispatch
+        from app.services.order_parts import parts, require_parts_packed
+
+        require_parts_packed(db, o)  # v2.108: the whole order goes together
         o.dispatch_approval, o.dispatch_approved_by_id, o.dispatch_approved_at = "approved", user.id, now
         o.stage, o.stage_status = "dispatch", "ready_for_dispatch"
         o.dispatch_status = "ready"
         o.delivery_address = o.delivery_address or o.shipping_address or o.billing_address
-        o.dispatch_quantity = o.dispatch_quantity or o.packed_quantity
-        o.dispatch_packages = o.dispatch_packages or o.packages_count
+        o.dispatch_quantity = o.dispatch_quantity or ((o.packed_quantity or 0) + sum(
+            (p.packed_quantity or 0) for p in parts(db, o) if p.stage != "cancelled") or None)  # v2.108: + its parts
+        o.dispatch_packages = o.dispatch_packages or ((o.packages_count or 0) + sum(
+            (p.packages_count or 0) for p in parts(db, o) if p.stage != "cancelled") or None)  # v2.108: + its parts
         base._event(db, o, user, "order.dispatch_approved", frm=before, ip=ip,
                     remarks=(reason or "").strip() or None)
         base._notify(db, base.people_with_role(db, "dispatch"), type="order.dispatch",
@@ -326,7 +347,11 @@ def update_dispatch(db: Session, user: User, o: SalesOrder, data: dict, *, ip: s
                          ("delivery_address", "delivery address")):
             if merged[f] in (None, ""):
                 raise ServiceError(f"Enter the {label} to mark it dispatched.", field=f)
-        if merged["dispatch_quantity"] is not None and o.packed_quantity is not None and merged["dispatch_quantity"] > o.packed_quantity:
+        from app.services.order_parts import parts as _parts
+
+        packed = None if o.packed_quantity is None else o.packed_quantity + sum(  # v2.108: + its parts
+            (p.packed_quantity or 0) for p in _parts(db, o) if p.stage != "cancelled")
+        if merged["dispatch_quantity"] is not None and packed is not None and merged["dispatch_quantity"] > packed:
             raise ServiceError("Dispatch quantity can't be more than the packed quantity.", field="dispatch_quantity")
         if merged["dispatch_date"] is None:
             values["dispatch_date"] = merged["dispatch_date"] = _today()
@@ -366,6 +391,9 @@ def update_dispatch(db: Session, user: User, o: SalesOrder, data: dict, *, ip: s
     base._event(db, o, user, "order.dispatch_update", changes=changes, ip=ip,
                 frm=before if before != (o.stage, o.stage_status) else None,
                 details={"status": DISPATCH_STATUSES[status]})
+    from app.services.order_parts import follow_main
+
+    follow_main(db, user, o, ip=ip)  # v2.108: its parts are dispatched / completed with it
 
     people = [o.salesperson_id] + [u.id for u in base.people_with_role(db, "management")]
     if became_dispatched:
