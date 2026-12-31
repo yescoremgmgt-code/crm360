@@ -80,7 +80,7 @@ async def lifespan(_: "FastAPI"):
 app = FastAPI(
     title="Yes Print CRM 360 API",
     description="Company Management & Task Accountability System",
-    version="2.108.1",
+    version="2.108.2",
     # Interactive API docs only in development.
     docs_url=None if settings.is_production else "/api/docs",
     redoc_url=None,

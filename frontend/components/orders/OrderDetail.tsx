@@ -217,7 +217,7 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
       {error && <div className="mb-4"><Alert>{error}</Alert></div>}
 
       {/* v2.108: product-wise work — main order and its parts */}
-      {o.parts_info && <PartsBox info={o.parts_info} current={o.id} base={base} />}
+      {o.parts_info?.is_part && <PartsBox info={o.parts_info} current={o.id} base={base} />}
 
       {/* v2.51: inactive in design (client not responding) */}
       {o.inactive_info && (o.inactive_info.inactive || o.inactive_info.can_mark || o.inactive_info.can_respond) && (
@@ -465,6 +465,20 @@ export function OrderDetail({ orderId, base }: { orderId: number; base: "/admin/
           timeline: <Timeline events={events} />,
         }}
       />
+
+      {/* v2.108.2: the main order looks as before; one small line says where each product is now */}
+      {o.parts_info && !o.parts_info.is_part && (
+        <p className="mt-4 text-xs text-slate-500">
+          Products now:{" "}
+          {o.parts_info.jobs.map((j, i) => (
+            <span key={j.id}>
+              {i > 0 && " · "}
+              {j.products} – {j.stage_label}
+              {!j.is_main && <> (<Link href={`${base}/${j.id}`} className="text-navy-700 underline">{j.order_code}</Link>)</>}
+            </span>
+          ))}
+        </p>
+      )}
 
       {dialog === "salesperson" && meta && (
         <SalespersonDialog meta={meta} current={o.salesperson.id} onClose={() => setDialog("")}

@@ -849,6 +849,10 @@ def filtered(user: User, f: OrderFilters):
         stmt = stmt.where(
             SalesOrder.id.in_(select(OrderDesignPermission.order_id).where(OrderDesignPermission.status == "pending"))
         )
+    # v2.108.2 (Boss, 31 Dec 2026): the Sales Orders page shows each order once, as before. Parts (SO-0341-1 …)
+    # appear only where someone works on them: "To review" (sales review), the work queue, a designer's jobs.
+    if not (f.stage == "sales_review" or f.scope in ("queue", "assigned", "permission")):
+        stmt = stmt.where(SalesOrder.parent_id.is_(None))
     if f.hide_inactive:
         stmt = stmt.where(or_(SalesOrder.inactive_at.is_(None), SalesOrder.stage.notin_(("design", "designing"))))
     if f.payment_due:
@@ -875,8 +879,9 @@ def counts(db: Session, user: User) -> dict:
     from app.models import OrderDesignPermission
 
     base = _visible(select(SalesOrder.stage, SalesOrder.stage_status, SalesOrder.salesperson_id, SalesOrder.designer_id,
-                           SalesOrder.sp_modify_state, SalesOrder.inactive_at), user)
-    rows = db.execute(base).all()
+                           SalesOrder.sp_modify_state, SalesOrder.inactive_at, SalesOrder.parent_id), user)
+    every = db.execute(base).all()
+    rows = [r for r in every if r[6] is None]  # v2.108.2: each order once (parts left out)
     waiting_permission = db.scalar(
         select(func.count()).select_from(
             _visible(
@@ -893,8 +898,8 @@ def counts(db: Session, user: User) -> dict:
     return {
         "queue": queue,
         "permission": waiting_permission,
-        "sales_review": sum(1 for r in rows if r[0] == "sales_review" and r[2] == user.id),
-        "assigned": sum(1 for r in rows if r[3] == user.id and r[0] in ("design", "designing") and r[5] is None),
+        "sales_review": sum(1 for r in every if r[0] == "sales_review" and r[2] == user.id),  # parts to review count
+        "assigned": sum(1 for r in every if r[3] == user.id and r[0] in ("design", "designing") and r[5] is None),
         # v2.53: inactive in design (client not responding)
         "inactive": sum(1 for r in rows if r[5] is not None and r[0] in ("design", "designing")),
         "design_done": sum(1 for r in rows if r[0] in DESIGN_DONE_STAGES
