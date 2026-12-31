@@ -106,38 +106,8 @@ def send_to_review(db: Session, user: User, o: SalesOrder, item_ids: list[int], 
             raise ServiceError("This order can't move on now.")
         return o
 
+    p = _make_part(db, o, chosen, stage=("sales_review", "pending_review"))
     r = root(o, db)
-    now = utcnow()
-    n = (db.scalar(select(func.max(SalesOrder.part_no)).where(SalesOrder.parent_id == r.id)) or 0) + 1
-    p = SalesOrder(order_number=r.order_number, parent_id=r.id, part_no=n)
-    for f in SHARED + COPIED_ONCE:
-        setattr(p, f, getattr(o, f))
-    p.stage, p.stage_status = "sales_review", "pending_review"
-    p.design_approved_at = now
-    p.product, p.quantity, p.unit = o.product, o.quantity, o.unit  # replaced by the part's own summary below
-    # money stays on the main order
-    p.amount_total = p.advance = p.rate = p.taxable_total = p.gst_total = None
-    db.add(p)
-    db.flush()
-    versions: list[int] = []
-    for pos, it in enumerate(chosen, start=1):
-        c = OrderItem(order_id=p.id, position=pos, source_item_id=it.id)
-        for f in ITEM_COPY:
-            if hasattr(it, f):
-                v = getattr(it, f)
-                setattr(c, f, list(v or []) if f == "file_options" else v)
-        p.items.append(c)
-        db.flush()
-        d = it.design
-        db.add(OrderItemDesign(order_id=p.id, item_id=c.id, status="approved", rejections=d.rejections or 0,
-                               extra_granted=d.extra_granted or 0, extra_used=d.extra_used or 0,
-                               approved_version_id=d.approved_version_id, approved_at=d.approved_at))
-        if d.approved_version_id and d.approved_version_id not in versions:
-            versions.append(d.approved_version_id)
-        it.part_order_id = p.id
-    p.approved_version_id = versions[-1] if versions else None
-    _summary(p)
-    db.flush()
     db.refresh(o)
     design._refresh(o)
     # the main order's "approved design" is now one of the products it still has (not the part's)
@@ -156,6 +126,119 @@ def send_to_review(db: Session, user: User, o: SalesOrder, item_ids: list[int], 
                      body=f"Part of {r.order_code} · {r.customer_name}. Other products are still in design: {left}.",
                      order=p, actor=user)
     return p
+
+
+def _make_part(db: Session, o: SalesOrder, chosen: list[OrderItem], *, stage: tuple[str, str]) -> SalesOrder:
+    """A new part of o's main order holding copies of the chosen products (with their approved designs)."""
+    r = root(o, db)
+    now = utcnow()
+    n = (db.scalar(select(func.max(SalesOrder.part_no)).where(SalesOrder.parent_id == r.id)) or 0) + 1
+    p = SalesOrder(order_number=r.order_number, parent_id=r.id, part_no=n)
+    for f in SHARED + COPIED_ONCE:
+        setattr(p, f, getattr(o, f))
+    p.stage, p.stage_status = stage
+    p.design_approved_at = o.design_approved_at or now
+    p.product, p.quantity, p.unit = o.product, o.quantity, o.unit  # replaced by the part's own summary below
+    # money stays on the main order
+    p.amount_total = p.advance = p.rate = p.taxable_total = p.gst_total = None
+    db.add(p)
+    db.flush()
+    versions: list[int] = []
+    for pos, it in enumerate(chosen, start=1):
+        c = OrderItem(order_id=p.id, position=pos, source_item_id=it.id)
+        for f in ITEM_COPY:
+            if hasattr(it, f):
+                v = getattr(it, f)
+                setattr(c, f, list(v or []) if f == "file_options" else v)
+        p.items.append(c)
+        db.flush()
+        d = it.design
+        if d is not None:
+            db.add(OrderItemDesign(order_id=p.id, item_id=c.id, status=d.status, rejections=d.rejections or 0,
+                                   extra_granted=d.extra_granted or 0, extra_used=d.extra_used or 0,
+                                   approved_version_id=d.approved_version_id, approved_at=d.approved_at))
+            if d.approved_version_id and d.approved_version_id not in versions:
+                versions.append(d.approved_version_id)
+        it.part_order_id = p.id
+    p.approved_version_id = versions[-1] if versions else (o.approved_version_id if not o.items else None)
+    _summary(p)
+    db.flush()
+    return p
+
+
+# ----------------------------------------------------------------------------- v2.108.1: one card per product at Plate
+# (Boss, 31 Dec 2026) Pairing works on single-product jobs, so an order reaching Plate with several products is
+# split automatically: the main order keeps product 1, every other product becomes a part. Only while the final
+# copy is still needed and none is uploaded (an uploaded / approved proof is never disturbed).
+
+def plate_splittable(db: Session, o: SalesOrder) -> bool:
+    from app.models import OrderFile
+
+    if o.stage != "plate" or o.stage_status != "final_copy_needed" or o.order_type == "digital":
+        return False
+    if len(work_items(o)) < 2:
+        return False
+    if o.plate_pair_id:
+        return False
+    has_final = db.scalar(select(func.count()).select_from(OrderFile).where(
+        OrderFile.order_id == o.id, OrderFile.category == "final_copy", OrderFile.deleted_at.is_(None))) or 0
+    return not has_final
+
+
+def split_at_plate(db: Session, user, o: SalesOrder, *, ip: str | None = None) -> list[SalesOrder]:
+    """One card per product at Plate. Returns the new parts (empty when the order isn't splittable)."""
+    from app.services import order_design as design
+
+    if not plate_splittable(db, o):
+        return []
+    its = work_items(o)
+    made = []
+    for it in its[1:]:
+        p = _make_part(db, o, [it], stage=("plate", "final_copy_needed"))
+        p.sales_reviewed_by_id, p.sales_reviewed_at = o.sales_reviewed_by_id, o.sales_reviewed_at
+        p.sales_review_remarks = o.sales_review_remarks
+        p.plate_status = "pending"
+        p.plate_designer_id = o.plate_designer_id
+        made.append(p)
+    db.flush()
+    db.refresh(o)
+    left = work_items(o)
+    mine = [x.design.approved_version_id for x in left
+            if x.design is not None and x.design.status == "approved" and x.design.approved_version_id]
+    o.approved_version_id = mine[-1] if mine else o.approved_version_id
+    codes = ", ".join(f"{p.order_code} ({design.item_label(p.items[0])})" for p in made)
+    base._event(db, o, user, "order.plate_split", ip=ip,
+                details={"kept": ", ".join(design.item_label(x) for x in left), "parts": codes})
+    for p in made:
+        base._event(db, p, user, "order.part_created", ip=ip, frm=("plate", "final_copy_needed"),
+                    details={"main_order": root(o, db).order_code, "products": design.item_label(p.items[0]),
+                             "why": "One card per product at Plate"})
+    if o.plate_designer_id:
+        base._notify(db, [o.plate_designer_id], type="order.plate",
+                     title=f"{o.order_code} is now {len(made) + 1} plate cards — one per product",
+                     body=f"{design.item_label(left[0]) if left else o.product} stays on {o.order_code}; {codes}. "
+                          "Upload a final copy for each (or pair them).", order=o, actor=user)
+    return made
+
+
+def split_waiting_at_plate(db: Session) -> int:
+    """Every minute: multi-product orders waiting at 'Final copy needed' become one card per product."""
+    from types import SimpleNamespace
+
+    system = SimpleNamespace(id=0, full_name="System")
+    n = 0
+    for o in list(db.scalars(select(SalesOrder).where(SalesOrder.stage == "plate",
+                                                      SalesOrder.stage_status == "final_copy_needed"))):
+        if plate_splittable(db, o):
+            try:
+                with db.begin_nested():  # one bad order never stops the others
+                    split_at_plate(db, system, o)
+                n += 1
+            except Exception:  # noqa: BLE001
+                import logging
+
+                logging.getLogger(__name__).exception("Plate split failed for %s", o.order_code)
+    return n
 
 
 def _summary(p: SalesOrder) -> None:

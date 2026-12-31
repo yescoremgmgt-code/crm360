@@ -138,6 +138,10 @@ def _watch_orders_once() -> None:
 
         watch_quality(db)  # v2.106
         db.commit()
+        from app.services.order_parts import split_waiting_at_plate
+
+        if split_waiting_at_plate(db):  # v2.108.1: one plate card per product
+            db.commit()
         from app.services.designer_assign import route_payment_waiting
         from app.services.dm_services import sweep as sweep_dm
 

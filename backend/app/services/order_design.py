@@ -637,6 +637,10 @@ def sales_approve(db: Session, user: User, o: SalesOrder, remarks: str | None, *
     o.plate_pair_id = None
     base._event(db, o, user, "order.sales_approved", remarks=o.sales_review_remarks, frm=before, ip=ip,
                 details={"plate_designer_id": o.plate_designer_id})
+    from app.services.order_parts import split_at_plate
+
+    db.flush()
+    split_at_plate(db, user, o, ip=ip)  # v2.108.1: one plate card per product
     if o.plate_designer_id:
         base._notify(db, [o.plate_designer_id], type="order.plate",
                      title=f"Upload the final copy — {o.order_code}: {o.customer_name}",
