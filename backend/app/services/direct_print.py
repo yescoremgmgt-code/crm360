@@ -73,8 +73,9 @@ def group(db: Session, user: User, order_ids: list[int], *, ip: str | None) -> l
     for o in rows.values():
         if o.stage != "plate" or not o.no_plate:
             raise ServiceError(f"{o.order_code} isn't on the No plates board.")
-        if o.stage_status != prod.FINAL_NEEDED or _has_final(db, o):
-            raise ServiceError(f"{o.order_code} already has a final copy. Only jobs still waiting for theirs can be grouped.")
+        if o.stage_status != prod.FINAL_NEEDED:  # v2.111.2: sent back (old final copy) is fine too
+            raise ServiceError(f"{o.order_code} already has a final copy waiting or approved. "
+                               "Only jobs still waiting for theirs can be grouped.")
     lead_id = next(iter(leads)) if leads else min(rows)
     lead = rows[lead_id]
     owner = plate_team.owner_id(lead)

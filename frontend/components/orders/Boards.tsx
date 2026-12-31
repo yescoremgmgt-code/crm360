@@ -307,9 +307,11 @@ type PairProps = {
 };
 
 /** A single-product order still waiting for its final copy, not paired yet, can share a plate. */
-const canPair = (c: PlateCard) => c.step === "final_needed" && !c.pair && c.products === 1 && !c.no_plate;
+// v2.111.2: "Sent back" by Lallan Sir is also waiting for a (new) final copy
+const waitingFinal = (c: PlateCard) => c.step === "final_needed" || c.step === "sent_back";
+const canPair = (c: PlateCard) => waitingFinal(c) && !c.pair && c.products === 1 && !c.no_plate;
 /** v2.109: a no-plate job still waiting for its final copy can join a print group. */
-const canGroup = (c: PlateCard) => !!c.no_plate && c.step === "final_needed" && !c.final_file_id;
+const canGroup = (c: PlateCard) => !!c.no_plate && waitingFinal(c) && (!c.final_file_id || c.step === "sent_back");
 
 /** v2.97: move to another plate designer, unpair, confirm changes were checked. */
 function PlateTools({ c, board, onDone, pair }: { c: PlateCard; board: PlatesBoard; onDone: () => void; pair: PairProps }) {
@@ -339,11 +341,11 @@ function PlateTools({ c, board, onDone, pair }: { c: PlateCard; board: PlatesBoa
             {inGroupPick ? "✓ In this group" : "Add to group"}
           </button>
         )}
-        {c.can_mark && !pairing && !grouping && !c.no_plate && c.step === "final_needed" && !c.pair && (
+        {c.can_mark && !pairing && !grouping && !c.no_plate && waitingFinal(c) && !c.pair && (
           <button type="button" className={cx(btn, "text-teal-700 ring-teal-200")} disabled={busy}
             onClick={() => void run(() => ordersService.plateNoPlate(c.order_id, true))}>No plate – direct print</button>
         )}
-        {c.can_mark && !grouping && c.no_plate && c.step === "final_needed" && !c.group && (
+        {c.can_mark && !grouping && c.no_plate && waitingFinal(c) && !c.group && (
           <button type="button" className={btn} disabled={busy}
             onClick={() => void run(() => ordersService.plateNoPlate(c.order_id, false))}>Back to plates</button>
         )}
@@ -352,7 +354,7 @@ function PlateTools({ c, board, onDone, pair }: { c: PlateCard; board: PlatesBoa
             {c.group ? "Add jobs to group" : "Group (one print job)"}
           </button>
         )}
-        {c.can_mark && !grouping && c.group && c.step === "final_needed" && (
+        {c.can_mark && !grouping && c.group && waitingFinal(c) && (
           <button type="button" className={cx(btn, "text-red-700 ring-red-200")} disabled={busy}
             onClick={() => void run(() => ordersService.plateUngroup(c.order_id))}>✕ Ungroup</button>
         )}

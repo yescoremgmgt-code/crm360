@@ -884,6 +884,11 @@ def send_back_plate(db: Session, user: User, o: SalesOrder, reason: str, *, ip: 
             pb = (p.stage, p.stage_status)
             p.stage_status = FINAL_NEEDED
             base._event(db, p, user, "order.final_copy_sent_back", remarks=reason, frm=pb, ip=ip)
+        # v2.111.2: a sent-back order with several products becomes one card per product (each needs a new final copy)
+        from app.services.order_parts import split_at_plate
+
+        db.flush()
+        split_at_plate(db, user, o, ip=ip, force=True)
         base._notify(db, [uid for uid in (plate_team.owner_id(o),) if uid], type="order.plate",
                      title=f"Final copy sent back — {o.order_code}: {o.customer_name}",
                      body=f"Fix and upload again: {reason}", order=o, actor=user)

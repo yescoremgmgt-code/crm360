@@ -185,7 +185,17 @@ def plate_splittable(db: Session, o: SalesOrder, *, force: bool = False) -> bool
         return True
     has_final = db.scalar(select(func.count()).select_from(OrderFile).where(
         OrderFile.order_id == o.id, OrderFile.category == "final_copy", OrderFile.deleted_at.is_(None))) or 0
-    return not has_final
+    if not has_final:
+        return True
+    # v2.111.2: an old final copy that Lallan Sir sent back doesn't count — the order waits for a new one
+    from app.models import OrderEvent
+
+    last = db.scalar(select(OrderEvent.action).where(
+        OrderEvent.order_id == o.id,
+        OrderEvent.action.in_(("order.final_copy_uploaded", "order.final_copy_sent_back", "order.stage_set",
+                               "order.stage_moved_back")))
+        .order_by(OrderEvent.id.desc()).limit(1))
+    return last in ("order.final_copy_sent_back", "order.stage_set", "order.stage_moved_back")
 
 
 def split_at_plate(db: Session, user, o: SalesOrder, *, ip: str | None = None, force: bool = False) -> list[SalesOrder]:
