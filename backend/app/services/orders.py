@@ -855,7 +855,8 @@ def filtered(user: User, f: OrderFilters):
         )
     # v2.108.2 (Boss, 31 Dec 2026): the Sales Orders page shows each order once, as before. Parts (SO-0341-1 …)
     # appear only where someone works on them: "To review" (sales review), the work queue, a designer's jobs.
-    if not (f.stage == "sales_review" or f.scope in ("queue", "assigned", "permission")):
+    # v2.111.1: a search (order no. / customer / product) finds the parts too, so no product gets "lost"
+    if not (f.stage == "sales_review" or f.scope in ("queue", "assigned", "permission") or (f.q or "").strip()):
         stmt = stmt.where(SalesOrder.parent_id.is_(None))
     if f.hide_inactive:
         stmt = stmt.where(or_(SalesOrder.inactive_at.is_(None), SalesOrder.stage.notin_(("design", "designing"))))

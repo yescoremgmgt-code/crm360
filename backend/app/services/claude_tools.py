@@ -470,6 +470,18 @@ def _responsibilities(db: Session, boss: User, name: str, args: dict, *, base: s
             "note": "Each person has been notified and must click 'I have read and understood' on their dashboard."}
 
 
+def _job_product(o):
+    from app.services.order_parts import job_product
+
+    return job_product(o)
+
+
+def _job_qty(o):
+    from app.services.order_parts import job_quantity
+
+    return job_quantity(o)
+
+
 def _find_orders(db: Session, boss: User, args: dict, base: str) -> dict:
     from app.services import order_reports as rep
     from app.services import orders as order_svc
@@ -487,7 +499,8 @@ def _find_orders(db: Session, boss: User, args: dict, base: str) -> dict:
     for o in rows[:limit]:
         out.append({
             "order_code": o.order_code, "customer": o.customer_name, "company": o.customer_company,
-            "product": o.product, "quantity": f"{o.quantity} {o.unit}",
+            "product": _job_product(o), "quantity": f"{_job_qty(o)} {o.unit}",
+            "part_of": o.order_code.rsplit("-", 1)[0] if o.parent_id else None,  # v2.111.1
             "stage": order_svc.STAGES.get(o.stage, o.stage), "status": order_svc.status_label(o.stage, o.stage_status),
             "hours_in_stage": round(rep.hours_in_stage(o), 1), "target_hours": targets.get(o.stage) or None,
             "delayed": rep.is_delayed(o, targets),
