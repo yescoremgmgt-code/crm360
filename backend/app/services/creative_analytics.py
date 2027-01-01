@@ -1,8 +1,9 @@
 """v2.46: Design Analytics — graphic and video jobs, counted live from each job (Boss, 5 Dec 2026).
 
 - Who sees what: the Boss sees all jobs; everyone else sees the jobs they made (designer / editor), gave or created.
-- Each job is one design / video — except a carousel, where every slide (finished image) counts as one post
-  (v2.57: a carousel of 8 slides = 8). All counts below are posts; "designs" is the number of jobs. Status groups:
+- Each video job counts 1. A graphic job counts its graphics (v2.114, Boss 1 Jan 2027): each finished image = 1, each
+  finished PDF = its number of pages (so a carousel of 8 slides = 8, as in v2.57), or the Boss's correction. All counts
+  below are these; "designs" is the number of jobs. Status groups:
     approved = client approved; pending = still in progress (incl. with the assignee or the client);
     with client = waiting for the client's answer; rejected = sent back at least once (by the assignee or the client);
     posted / left to post = client-approved and marked posted or not.
@@ -76,9 +77,11 @@ def _jobs(db: Session, user: User, f: dict) -> list[VideoJob]:
         elif st == "not_posted":
             stmt = stmt.where(VideoJob.status == "verified", VideoJob.posted_on.is_(None))
     rows = list(db.scalars(stmt.order_by(VideoJob.job_date.desc(), VideoJob.id.desc()).limit(20000)))
-    slides = vj.slide_counts(db, [j.id for j in rows if j.category == "carousel"])
+    # v2.114 (Boss, 1 Jan 2027): a designer's work counts every graphic — each finished image = 1, each PDF = its pages
+    # (this also covers v2.57's carousel slides); the Boss can correct a job. Videos count 1 each.
+    counts = vj.graphics_counts(db, [j.id for j in rows if j.kind == "graphic" and j.graphics_count is None])
     for j in rows:
-        j._posts = vj.posts_of(j, slides)  # v2.57: a carousel counts one post per slide
+        j._posts = vj.graphics_of(j, counts)
     return rows
 
 

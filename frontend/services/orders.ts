@@ -707,6 +707,24 @@ export const ordersService = {
     if (p.approved_by) form.append("approved_by", p.approved_by); // v2.113
     return apiUpload<PaymentSummary>(`/orders/${id}/payments`, form);
   },
+  /** v2.115: cash / manual payment without a screenshot (receipt photo optional); counts once verified */
+  addManualPayment: (id: number, p: { file?: File | null; amount: string; mode: string; paid_on: string; reference?: string; note?: string; checkpoint?: string; approved_by?: string }) => {
+    const form = new FormData();
+    if (p.file) form.append("file", p.file);
+    form.append("amount", p.amount);
+    form.append("mode", p.mode);
+    form.append("paid_on", p.paid_on);
+    if (p.reference) form.append("reference", p.reference);
+    if (p.note) form.append("note", p.note);
+    if (p.checkpoint) form.append("checkpoint", p.checkpoint);
+    if (p.approved_by) form.append("approved_by", p.approved_by);
+    return apiUpload<PaymentSummary>(`/orders/${id}/payments/manual`, form);
+  },
+  /** v2.115: link the client's orders — payments checked together */
+  paymentLinkCandidates: (id: number) => api<{ orders: LinkCandidate[] }>(`/orders/${id}/payments/link-candidates`),
+  linkPayments: (id: number, orderIds: number[]) =>
+    api<PaymentSummary>(`/orders/${id}/payments/link`, { method: "POST", body: { order_ids: orderIds } }),
+  unlinkPayments: (id: number) => api<PaymentSummary>(`/orders/${id}/payments/unlink`, { method: "POST", body: {} }),
   waiveSecond: (id: number, reason: string) => // v2.113: Boss / Lallan Sir — go ahead without a 2nd payment proof
     api<PaymentSummary>(`/orders/${id}/payments/waive-second`, { method: "POST", body: { reason } }),
   clientChange: (id: number, itemId: number, reason: string) => // v2.113: client wants a change after approving
@@ -932,6 +950,7 @@ export interface Payment {
   file_name: string | null;
   file_type: string | null;
   approved_by?: string | null; // v2.113
+  manual?: boolean; // v2.115: entered by hand, no screenshot
   added_by: string;
   added_at: string;
   verified_by: string | null;
@@ -998,7 +1017,16 @@ export interface PaymentSummary {
   second_waived?: { at: string; reason: string | null; by: string | null } | null;
   second_ok?: boolean;
   can_waive_second?: boolean;
+  // v2.115: the client's orders linked in the ledger (payments checked together)
+  link?: { orders: { id: number; order_code: string; amount_total: Money; received: Money; balance: Money; this: boolean }[];
+    amount_total: Money; received: Money; balance: Money } | null;
+  can_link?: boolean;
   items: Payment[];
+}
+
+export interface LinkCandidate {
+  id: number; order_code: string; customer_name: string; stage: string; stage_label: string;
+  amount_total: Money; received: Money; linked: boolean; other_group: boolean;
 }
 
 export interface PaymentToCheck extends Payment {

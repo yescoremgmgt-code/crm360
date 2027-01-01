@@ -66,6 +66,8 @@ class SalesOrder(Base):
     second_waived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     second_waived_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     second_waived_reason: Mapped[str | None] = mapped_column(String(500))
+    # v2.115: orders of one client linked in the ledger — their payments are checked together (id of the group's first order)
+    pay_link_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="SET NULL"))
     # v2.109: printed without a plate (straight to the printer), and print groups (one job for several orders)
     no_plate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     print_group_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="SET NULL"))
@@ -491,6 +493,7 @@ class OrderPayment(Base):
     __tablename__ = "order_payments"
 
     approved_by: Mapped[str | None] = mapped_column(String(40))  # v2.113: Box / Satish Sir / Himanshu Sir / Lallan Sir
+    manual: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))  # v2.115: no screenshot
     id: Mapped[int] = pk()
     order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="CASCADE"), nullable=False)
     checkpoint: Mapped[str] = mapped_column(String(10), nullable=False)

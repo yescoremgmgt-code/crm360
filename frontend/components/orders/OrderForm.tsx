@@ -219,7 +219,7 @@ export function OrderForm({
       let saved: Order;
       if (mode === "create") {
         const hasProof = !credit && advance.length > 0;
-        if (hasProof && !rowsReady(advance)) throw new Error("Fill the amount, date, UTR / reference and Approved by of every payment screenshot (Payment section), or remove it.");
+        if (hasProof && !rowsReady(advance)) throw new Error("Fill the amount, date, UTR / reference and Approved by of every payment (Payment section), or remove it. A non-cash payment without a screenshot needs a note.");
         if (submit && !taxMode) throw new Error(`Choose 'Inclusive of tax' or 'Exclusive of tax' in the ${digital ? "Services" : "Products"} section.`);
         if (submit && !hasProof && !digital && !credit) throw new Error("Attach the advance payment proof (Advance payment section) before submitting.");
         if (credit && creditReason.trim().length < 3) throw new Error("Write a short reason for the credit order (Payment section).");
@@ -237,7 +237,7 @@ export function OrderForm({
             const { failed } = await saveRows(saved.id, advance);
             if (failed.length) {
               throw new Error(`${advance.length - failed.length} of ${advance.length} payment proofs saved. Not saved: `
-                + failed.map((f) => `${f.file?.name}: ${f.error}`).join("; ") + " — add them again on the order.");
+                + failed.map((f) => `${f.manual ? "Cash payment" : f.file?.name}: ${f.error}`).join("; ") + " — add them again on the order.");
             }
           }
           if (submit) saved = await ordersService.submit(saved.id);

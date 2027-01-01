@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock, IndianRupee, Pencil, Plus, Trash2, TriangleAlert, XCircle } from "lucide-react";
+import { Banknote, CheckCircle2, Clock, IndianRupee, Link2, Pencil, Plus, Trash2, TriangleAlert, XCircle } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 
 import { ProofThumb, VerifyBar } from "@/components/orders/ProofLightbox";
@@ -8,7 +8,7 @@ import { Alert, Badge, Button, Card, cx, Field, Modal, SelectField, TextAreaFiel
 import { errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { formatDate } from "@/lib/taskMeta";
-import { ordersService, PAYMENT_MODES, rupee, type Order, type Payment, type PaymentSummary, type ProofRead } from "@/services/orders";
+import { ordersService, PAYMENT_MODES, rupee, type LinkCandidate, type Order, type Payment, type PaymentSummary, type ProofRead } from "@/services/orders";
 
 const STEPS: { key: "advance" | "second" | "final"; label: string; when: string }[] = [
   { key: "advance", label: "Advance", when: "before submitting" },
@@ -22,7 +22,8 @@ const todayISO = () => new Date(Date.now() + 5.5 * 3600_000).toISOString().slice
 export function PaymentsPanel({ order, onChanged }: { order: Order; onChanged?: () => void }) {
   const [s, setS] = useState<PaymentSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<false | "proof" | "manual">(false); // v2.115: "manual" = cash / no screenshot
+  const [linking, setLinking] = useState(false); // v2.115
   const [noProof, setNoProof] = useState(false); // v2.27
   const [waive, setWaive] = useState(false); // v2.113
   const [waiveWhy, setWaiveWhy] = useState("");
@@ -54,7 +55,12 @@ export function PaymentsPanel({ order, onChanged }: { order: Order; onChanged?: 
             </Button>
           )}
           {s.can_add && (
-            <Button variant={s.needed ? "primary" : "secondary"} onClick={() => setAdding(true)}>
+            <Button variant="secondary" onClick={() => setAdding("manual")} title="Cash or any payment without a screenshot — counts once the Boss or Accounts verify it">
+              <Banknote className="mr-1 h-4 w-4" aria-hidden /> Cash / no screenshot
+            </Button>
+          )}
+          {s.can_add && (
+            <Button variant={s.needed ? "primary" : "secondary"} onClick={() => setAdding("proof")}>
               <Plus className="mr-1 h-4 w-4" aria-hidden /> Add payment proof
             </Button>
           )}
@@ -113,6 +119,44 @@ export function PaymentsPanel({ order, onChanged }: { order: Order; onChanged?: 
           : <Stat label="Balance" value={rupee(s.balance)} strong={Number(s.balance) > 0} />}
       </div>
 
+      {/* v2.115: the client's orders linked in the ledger — payments checked together */}
+      {s.link ? (
+        <div className="mx-5 mb-3 rounded-lg bg-sky-50 px-3 py-2 text-sm text-sky-900 ring-1 ring-sky-200">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link2 className="h-4 w-4" aria-hidden />
+            <b>Linked in the client&apos;s ledger — payments checked together:</b>
+            {s.can_link && (
+              <button className="ml-auto text-xs font-medium text-sky-800 hover:underline" onClick={() => setLinking(true)}>Link more</button>
+            )}
+            {s.can_link && (
+              <button className="text-xs font-medium text-red-700 hover:underline" onClick={async () => {
+                if (!window.confirm(`Unlink ${order.order_code}? Its payments will be checked on their own again.`)) return;
+                try { setS(await ordersService.unlinkPayments(order.id)); onChanged?.(); } catch (e) { window.alert(errorMessage(e)); }
+              }}>Unlink this order</button>
+            )}
+          </div>
+          <ul className="mt-1 space-y-0.5 text-xs">
+            {s.link.orders.map((x) => (
+              <li key={x.id} className={cx(x.this && "font-semibold")}>
+                {x.order_code}{x.this ? " (this order)" : ""}: {rupee(x.received)} paid of {rupee(x.amount_total)}
+                {Number(x.balance) < 0 ? ` — ${rupee(String(-Number(x.balance)))} extra` : Number(x.balance) > 0 ? ` — ${rupee(x.balance)} due` : " — paid"}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-1 text-xs">
+            Together: <b>{rupee(s.link.received)}</b> paid of <b>{rupee(s.link.amount_total)}</b>
+            {Number(s.link.balance) > 0 ? <> — <b>{rupee(s.link.balance)}</b> due</> : Number(s.link.balance) < 0 ? <> — {rupee(String(-Number(s.link.balance)))} extra</> : " — fully paid"}
+          </div>
+        </div>
+      ) : s.can_link && order.stage !== "cancelled" ? (
+        <div className="px-5 pb-3">
+          <button className="inline-flex items-center gap-1 text-xs font-medium text-navy-700 hover:underline" onClick={() => setLinking(true)}>
+            <Link2 className="h-3.5 w-3.5" aria-hidden /> Link with this client&apos;s other orders (one paid less, another more)
+          </button>
+        </div>
+      ) : null}
+      {linking && <LinkOrders orderId={order.id} onClose={() => setLinking(false)} onSaved={(x) => { setS(x); setLinking(false); onChanged?.(); }} />}
+
       <div className="flex flex-wrap gap-2 px-5 pb-4">
         {STEPS.map((st) => {
           const c = s.checkpoints[st.key];
@@ -143,7 +187,7 @@ export function PaymentsPanel({ order, onChanged }: { order: Order; onChanged?: 
       )}
       {adding && (
         <AddPayment orderId={order.id} balance={s.balance} choose={s.can_choose_checkpoint ? (!s.checkpoints.advance.attached ? "advance" : !s.checkpoints.second.attached && s.next_checkpoint !== "advance" ? "second" : s.next_checkpoint) : null} onClose={() => setAdding(false)}
-          onSaved={(n) => { setS(n); setAdding(false); onChanged?.(); }} />
+          manual={adding === "manual"} onSaved={(n) => { setS(n); setAdding(false); onChanged?.(); }} />
       )}
     </Card>
   );
@@ -204,6 +248,7 @@ function PaymentRow({ p, canVerify, onDone }: { p: Payment; canVerify: boolean; 
               {p.status === "verified" ? "Verified" : p.status === "rejected" ? "Rejected" : "Waiting for check"}
             </Badge>
             {p.no_proof && <Badge tone="red">{p.file_id ? "⚠ No UTR / ref. in proof" : "⚠ No proof"}</Badge>}
+            {p.manual && <Badge tone={p.status === "pending" ? "amber" : "slate"}>{p.status === "pending" ? "Entered by hand — counts once verified" : "Entered by hand"}</Badge>}
             {p.ref_changed && <Badge tone="amber">Ref. changed by hand</Badge>}
             {p.mode === "cheque" && p.status === "pending" && <Badge tone="amber">Cheque — Boss / Accounts verify</Badge>}
             {p.bank_status === "matched" && <Badge tone="green">Bank confirmed ✓</Badge>}
@@ -419,10 +464,17 @@ export function payReady(v: PayValue): boolean {
 export const emptyPayment = (): PayValue => ({ file: null, amount: "", mode: "upi", paid_on: todayISO(), reference: "", read: null });
 
 /** v2.99 (Boss, 28 Dec 2026): several screenshots at once — each becomes its own payment (its own UTR). */
-export type PayRow = PayValue & { key: string; url: string | null; error?: string | null; reading?: boolean };
+export type PayRow = PayValue & { key: string; url: string | null; error?: string | null; reading?: boolean;
+  /** v2.115: cash / manual payment — no screenshot (a receipt photo is optional) */
+  manual?: boolean; note?: string };
+export const manualRow = (approvedBy = ""): PayRow => ({
+  ...emptyPayment(), mode: "cash", approved_by: approvedBy, key: `${Date.now()}-${Math.random()}`, url: null, manual: true, note: "",
+});
+const manualReady = (r: PayRow) => Number(r.amount) > 0 && !!r.paid_on && (r.mode === "cash" || (r.note ?? "").trim().length >= 3);
 const MAX_AT_ONCE = 10;
 
-export const rowsReady = (rows: PayRow[]) => rows.length > 0 && rows.every((r) => !r.reading && payReady(r) && !!r.approved_by);
+export const rowsReady = (rows: PayRow[]) => rows.length > 0
+  && rows.every((r) => !r.reading && (r.manual ? manualReady(r) : payReady(r)) && !!r.approved_by);
 export const rowsTotal = (rows: PayRow[]) => rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
 
 /** Save every row as its own payment, one after another. Returns the rows that failed (with the reason) and the
@@ -433,6 +485,13 @@ export async function saveRows(orderId: number, rows: PayRow[], extra: { note?: 
   let summary: PaymentSummary | null = null;
   for (const r of rows) {
     try {
+      if (r.manual) { // v2.115
+        summary = await ordersService.addManualPayment(orderId, {
+          file: r.file, amount: r.amount, mode: r.mode, paid_on: r.paid_on, reference: r.reference.trim() || undefined,
+          note: [r.note?.trim(), extra.note].filter(Boolean).join(" — ") || undefined, checkpoint: extra.checkpoint, approved_by: r.approved_by,
+        });
+        continue;
+      }
       summary = await ordersService.addPayment(orderId, {
         file: r.file!, amount: r.amount, mode: r.mode, paid_on: r.paid_on, reference: r.reference.trim() || undefined,
         note: extra.note, checkpoint: extra.checkpoint, approved_by: r.approved_by,
@@ -512,6 +571,10 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
             <input type="file" multiple accept="image/*" className="hidden"
               onChange={(e) => { void add(e.target.files ? Array.from(e.target.files) : []); e.target.value = ""; }} />
           </label>
+          <button type="button" onClick={() => onChange((rs) => [...rs, manualRow(approver || rs[rs.length - 1]?.approved_by || "")])}
+            className="inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium text-navy-700 ring-1 ring-slate-200 hover:bg-slate-50">
+            <Banknote className="h-3.5 w-3.5" aria-hidden /> Cash / no screenshot
+          </button>
           <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium text-navy-700 ring-1 ring-slate-200 hover:bg-slate-50">
             Add PDF
             <input type="file" multiple accept="application/pdf,.pdf" className="hidden"
@@ -540,11 +603,25 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
               <div className="mb-2 flex items-start gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 {r.url ? <img src={r.url} alt="" className="h-16 w-16 shrink-0 rounded border border-slate-200 object-cover" />
+                  : r.manual && !r.file ? <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded border border-amber-200 bg-amber-50 text-amber-700"><Banknote className="h-6 w-6" aria-hidden /></div>
                   : <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded border border-slate-200 bg-slate-50 text-xs text-slate-500">PDF</div>}
                 <div className="min-w-0 flex-1 text-xs">
-                  <div className="truncate font-medium text-slate-800">{i + 1}. {r.file?.name}</div>
+                  <div className="truncate font-medium text-slate-800">{i + 1}. {r.manual ? "Cash / no screenshot" : r.file?.name}</div>
+                  {r.manual && (
+                    <div className="mt-1 space-y-1">
+                      <p className="rounded bg-amber-50 px-1.5 py-0.5 text-amber-900">Entered by hand. It counts for the order once the Boss or Accounts verify it.</p>
+                      <label className="inline-flex cursor-pointer items-center gap-1 font-medium text-navy-700 hover:underline">
+                        {r.file ? `Receipt photo: ${r.file.name} (change)` : "+ Receipt photo (optional)"}
+                        <input type="file" accept="image/*,application/pdf,.pdf" className="hidden" onChange={(e) => {
+                          const f = e.target.files?.[0] ?? null; e.target.value = "";
+                          if (r.url) URL.revokeObjectURL(r.url);
+                          set(r.key, { file: f, url: f && f.type.startsWith("image/") ? URL.createObjectURL(f) : null });
+                        }} />
+                      </label>
+                    </div>
+                  )}
                   {r.reading && <p className="mt-1 text-slate-500">Reading the proof…</p>}
-                  {!r.reading && r.read && needsRef && (
+                  {!r.manual && !r.reading && r.read && needsRef && (
                     <p className={cx("mt-1 rounded px-1.5 py-0.5",
                       r.read.status === "found" ? "bg-emerald-50 text-emerald-800" : r.read.status === "none" ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-600")}>
                       {r.read.status === "found" && <>Read: <b>{r.read.reference}</b>{r.read.amount ? <> · ₹{r.read.amount.toLocaleString("en-IN")}</> : null} — check below.</>}
@@ -565,9 +642,15 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
                 <SelectField label="Paid by *" name={`${idPrefix}-mode-${i}`} value={r.mode} onChange={(v) => set(r.key, { mode: v })}
                   options={PAYMENT_MODES.map(([k, l]) => ({ value: k, label: l }))} />
                 <Field label="Date *" name={`${idPrefix}-date-${i}`} type="date" max={todayISO()} value={r.paid_on} onChange={(e) => set(r.key, { paid_on: e.target.value })} />
-                <Field label={!needsRef ? "Receipt no." : r.mode === "cheque" ? "Cheque no." : "UTR / UPI Ref"} name={`${idPrefix}-ref-${i}`}
+                <Field label={r.manual ? (r.mode === "cheque" ? "Cheque no. (optional)" : "Receipt / ref no. (optional)") : !needsRef ? "Receipt no." : r.mode === "cheque" ? "Cheque no." : "UTR / UPI Ref"} name={`${idPrefix}-ref-${i}`}
                   value={r.reference} maxLength={80} onChange={(e) => set(r.key, { reference: e.target.value })} />
               </div>
+              {r.manual && (
+                <div className="mt-2">
+                  <Field label={r.mode === "cash" ? "Note (optional — e.g. who received the cash)" : "Why no screenshot? *"} name={`${idPrefix}-note-${i}`}
+                    value={r.note ?? ""} maxLength={500} onChange={(e) => set(r.key, { note: e.target.value })} />
+                </div>
+              )}
             </div>
           );
         })}
@@ -579,10 +662,11 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
 /** v2.43: the Boss says which payment this is (advance / 2nd / final). */
 const CHECKPOINT_CHOICES = [{ value: "advance", label: "Advance" }, { value: "second", label: "2nd payment (50%)" }, { value: "final", label: "Final payment" }];
 
-function AddPayment({ orderId, balance, choose, onClose, onSaved }: {
+function AddPayment({ orderId, balance, choose, onClose, onSaved, manual = false }: {
   orderId: number; balance: string | number | null; choose: string | null; onClose: () => void; onSaved: (s: PaymentSummary) => void;
+  manual?: boolean; // v2.115: start with a cash / no-screenshot row
 }) {
-  const [rows, setRows] = useState<PayRow[]>([]);
+  const [rows, setRows] = useState<PayRow[]>(() => (manual ? [manualRow()] : []));
   const [cp, setCp] = useState(choose && ["advance", "second", "final"].includes(choose) ? choose : "advance");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
@@ -603,7 +687,7 @@ function AddPayment({ orderId, balance, choose, onClose, onSaved }: {
   const total = rowsTotal(rows);
   const bal = balance === null || balance === undefined ? null : Number(balance);
   return (
-    <Modal open onClose={() => (savedSome ? onSaved(savedSome) : onClose())} title="Add payment proof(s)"
+    <Modal open onClose={() => (savedSome ? onSaved(savedSome) : onClose())} title="Add payment(s)"
       footer={<>
         <Button variant="ghost" onClick={() => (savedSome ? onSaved(savedSome) : onClose())}>{savedSome ? "Close" : "Cancel"}</Button>
         <Button onClick={() => void save()} loading={busy} disabled={!rowsReady(rows)}>
@@ -686,6 +770,57 @@ function NoProofPayment({ orderId, balance, choose, onClose, onSaved }: {
           I confirm this money was received. I am responsible for passing it without proof.
         </label>
       </div>
+    </Modal>
+  );
+}
+
+
+/** v2.115 (Boss, 1 Jan 2027): link the client's orders in the ledger — one paid less, another more. Their payments are
+ * then checked together, so every linked order can move through all the stages. */
+function LinkOrders({ orderId, onClose, onSaved }: { orderId: number; onClose: () => void; onSaved: (s: PaymentSummary) => void }) {
+  const [list, setList] = useState<LinkCandidate[] | null>(null);
+  const [pick, setPick] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    ordersService.paymentLinkCandidates(orderId).then((r) => setList(r.orders)).catch((e) => setError(errorMessage(e)));
+  }, [orderId]);
+  const free = (list ?? []).filter((x) => !x.linked);
+  return (
+    <Modal open onClose={onClose} title="Link with the client's other orders"
+      footer={<>
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button loading={busy} disabled={!pick.length} onClick={async () => {
+          setBusy(true); setError(null);
+          try { onSaved(await ordersService.linkPayments(orderId, pick)); } catch (e) { setError(errorMessage(e)); } finally { setBusy(false); }
+        }}>Link {pick.length ? `${pick.length} order${pick.length > 1 ? "s" : ""}` : ""}</Button>
+      </>}>
+      <p className="mb-3 text-sm text-slate-600">
+        Linked orders&apos; payments are checked <b>together</b>: if together they are fully paid, every linked order can move
+        on (2nd payment, final payment before dispatch). Extra paid on one order also covers another&apos;s advance / 2nd payment.
+        Each order keeps its own amount, payments and bill.
+      </p>
+      {list === null && !error && <p className="text-sm text-slate-500">Loading…</p>}
+      {list !== null && !free.length && <p className="text-sm text-slate-500">No other orders for this client (same phone number or GSTIN).</p>}
+      <ul className="max-h-[50vh] divide-y divide-slate-100 overflow-auto">
+        {free.map((x) => (
+          <li key={x.id} className="py-2">
+            <label className="flex cursor-pointer items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={pick.includes(x.id)}
+                onChange={(e) => setPick((p) => (e.target.checked ? [...p, x.id] : p.filter((i) => i !== x.id)))} />
+              <span className="min-w-0 flex-1">
+                <b>{x.order_code}</b> · {x.customer_name} <span className="text-xs text-slate-500">· {x.stage_label}</span>
+                <span className="block text-xs text-slate-600">
+                  {rupee(x.received)} paid of {rupee(x.amount_total)}
+                  {x.amount_total !== null && Number(x.received) > Number(x.amount_total) ? ` — ${rupee(String(Number(x.received) - Number(x.amount_total)))} extra` : ""}
+                  {x.other_group ? " · already linked with other orders (they join too)" : ""}
+                </span>
+              </span>
+            </label>
+          </li>
+        ))}
+      </ul>
+      {error && <div className="mt-3"><Alert>{error}</Alert></div>}
     </Modal>
   );
 }

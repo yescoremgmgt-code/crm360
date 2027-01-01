@@ -56,7 +56,7 @@ export function DesignAnalytics({ role }: { role: Role }) {
 
   return (
     <>
-      <PageHeader title="Design Analytics" subtitle="Graphic and video jobs — approvals, rejections and posting, counted live. Counts are posts: each carousel slide counts as one post."
+      <PageHeader title="Design Analytics" subtitle="Graphic and video jobs — approvals, rejections and posting, counted live. Graphics are counted one by one: each image = 1, each PDF = its number of pages. A video = 1."
         actions={data ? (
           <div className="flex gap-2">
             <a href={designAnalyticsService.excelUrl(filters)} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm hover:bg-slate-50"><FileSpreadsheet className="h-4 w-4" />Excel</a>
@@ -112,7 +112,7 @@ export function DesignAnalytics({ role }: { role: Role }) {
         <div className="space-y-4">
           {/* stat tiles */}
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-8">
-            {([["Total posts", c.total, c.designs != null && c.designs !== c.total ? `${c.designs} designs` : ""], ["Approved", c.approved, "by client"], ["Pending", c.pending, `${c.with_client} with client`],
+            {([["Total graphics / videos", c.total, c.designs != null && c.designs !== c.total ? `${c.designs} jobs` : ""], ["Approved", c.approved, "by client"], ["Pending", c.pending, `${c.with_client} with client`],
               ["Rejected", c.rejected, `${c.internal_rejections} assignee · ${c.client_rejections} client`],
               ["Posted", c.posted, ""], ["Left to post", c.left_to_post, "approved"], ["Approval", pct(c.approval_pct), "approved ÷ total"],
               ["First time", pct(c.first_time_pct), "approved without changes"]] as const).map(([l, v, sub]) => (
@@ -183,7 +183,7 @@ export function DesignAnalytics({ role }: { role: Role }) {
                     <td className="whitespace-nowrap px-3 py-1.5 text-xs text-slate-500">{formatDate(j.job_date)}</td>
                     <td className="px-3"><Link href={`${base}/${j.kind === "graphic" ? "graphic-jobs" : "video-jobs"}/${j.id}`} className="text-navy-700 hover:underline">
                       <span className="mr-1 font-mono text-[11px] text-slate-400">{j.code}</span>{j.title}</Link>
-                      {(j.posts ?? 1) > 1 && <span className="ml-1 rounded bg-slate-100 px-1.5 text-[11px] text-slate-600">{j.posts} slides</span>}</td>
+                      {(j.posts ?? 1) > 1 && <span className="ml-1 rounded bg-slate-100 px-1.5 text-[11px] text-slate-600">{j.posts} graphics</span>}</td>
                     <td className="px-3">{j.client}</td>
                     <td className="px-3 text-xs">{j.category}</td>
                     <td className="px-3 text-xs">{j.status_label}</td>

@@ -154,6 +154,17 @@ def reopen(job_id: int, user: CurrentUser, db: DbDep) -> dict:
     return _done(db, user, job_id)
 
 
+class GraphicsCountIn(BaseModel):
+    count: int | None = Field(default=None, ge=1, le=500)
+
+
+@router.put("/video-jobs/{job_id}/graphics-count")
+def graphics_count(job_id: int, payload: GraphicsCountIn, user: CurrentUser, db: DbDep) -> dict:
+    """v2.114: the Boss corrects how many graphics a job counts as (count null = count from the files again)."""
+    svc.set_graphics_count(db, user, job_id, payload.count)
+    return _done(db, user, job_id)
+
+
 @router.post("/video-jobs/{job_id}/comments")
 def comment(job_id: int, payload: NoteIn, user: CurrentUser, db: DbDep) -> dict:
     svc.comment(db, user, job_id, payload.note or "")

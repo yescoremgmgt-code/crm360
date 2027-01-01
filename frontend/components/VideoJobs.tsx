@@ -159,6 +159,7 @@ export function VideoJobsPage({ role, kind = "video" }: { role: Role; kind?: Job
                         )}
                         {j.status === "verified" && j.verified_at && <span className="text-xs text-slate-500">Done {timeAgo(j.verified_at)}</span>}
                         {!!j.output_count && <span className="text-xs text-slate-500">{j.output_count} file{j.output_count === 1 ? "" : "s"}</span>}
+                        {j.kind === "graphic" && !!j.graphics && j.graphics > 1 && <span className="text-xs text-slate-500">· {j.graphics} graphics</span>}
                       </Link>
                     ))}
                   </div>
@@ -400,6 +401,24 @@ export function VideoJobView({ id, role, kind = "video" }: { id: number; role: R
             <StatusPill j={j} />
             {j.category_label && <span className="rounded bg-slate-100 px-1.5 py-0.5 text-xs">{j.category_label}</span>}
             {j.job_date && <span>{fmtDate(j.job_date)}</span>}
+            {j.graphics_info && (
+              <span className="rounded bg-violet-50 px-1.5 py-0.5 text-xs text-violet-800"
+                title={j.graphics_info.corrected ? `Corrected by ${j.graphics_info.by ?? "the Boss"} — the files count ${j.graphics_info.from_files}` : "Each image = 1, each PDF = its pages"}>
+                {j.graphics_info.count} graphic{j.graphics_info.count === 1 ? "" : "s"}{j.graphics_info.corrected ? " (corrected)" : ""}
+              </span>
+            )}
+            {j.can.correct_graphics && (
+              <button className="text-xs font-medium text-navy-700 hover:underline" disabled={busy} onClick={() => {
+                const gi = j.graphics_info;
+                const v = window.prompt(`How many graphics is this job? The files count ${gi?.from_files ?? 1}. Leave empty to count from the files.`,
+                  String(gi?.count ?? ""));
+                if (v === null) return;
+                const t = v.trim();
+                const n = t === "" ? null : Number(t);
+                if (n !== null && (!Number.isInteger(n) || n < 1 || n > 500)) { window.alert("Write a whole number from 1 to 500."); return; }
+                run(() => videoJobsService.setGraphicsCount(id, n));
+              }}>Correct count</button>
+            )}
             <span>· {k.Who}: <b>{j.editor?.name}</b></span>
             <span>· Checks: <b>{j.giver?.name}</b></span>
             {(j.internal_rejections + j.client_rejections) > 0 && (
@@ -596,6 +615,7 @@ function FileRows({ files, job, onRemove, onView }: { files: VideoJobDetail["fil
               ) : f.content_type.startsWith("video/") ? <Clapperboard className="h-4 w-4 shrink-0 text-slate-400" /> : <FileVideo className="h-4 w-4 shrink-0 text-slate-400" />}
               <button onClick={() => f.inline ? onView(f) : undefined} className="min-w-0 flex-1 truncate text-left" title={f.name}>{f.name}</button>
               <span className="hidden text-xs text-slate-400 sm:inline">{f.uploaded_by} · {timeAgo(f.created_at)}</span>
+              {!!f.page_count && <span className="text-xs text-violet-700">{f.page_count} page{f.page_count === 1 ? "" : "s"}</span>}
               <span className="text-xs text-slate-500">{formatSize(f.size_bytes)}</span>
               {isVideo && <button onClick={() => setPlaying(playing === f.id ? null : f.id)} className="rounded p-1 text-navy-700 hover:bg-slate-100" aria-label="Play"><Play className="h-4 w-4" /></button>}
               {!isVideo && f.inline && <button onClick={() => onView(f)} className="text-xs font-medium text-navy-700 hover:underline">View</button>}

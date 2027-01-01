@@ -666,6 +666,58 @@ async def add_payment(
     return jsonable_encoder(pay.summary(db, o, user))
 
 
+@router.post("/orders/{order_id}/payments/manual")
+async def add_payment_manual(
+    order_id: int, request: Request, user: CurrentUser, db: DbDep,
+    file: UploadFile | None = File(default=None), amount: Decimal = Form(..., gt=0, le=1_000_000_000),
+    mode: str = Form(..., max_length=12), paid_on: date = Form(...),
+    reference: str | None = Form(default=None, max_length=80), note: str | None = Form(default=None, max_length=1000),
+    checkpoint: str | None = Form(default=None, max_length=10), approved_by: str | None = Form(default=None, max_length=40),
+) -> dict:
+    """v2.115: a cash / manual payment without a screenshot (receipt photo optional); counts once verified."""
+    from app.services import order_payments as pay
+
+    o = svc.get_order(db, user, order_id)
+    await pay.add_manual(db, user, o, file, amount=amount, mode=mode, paid_on=paid_on, reference=reference, note=note,
+                         ip=client_ip(request), checkpoint=checkpoint or None, approved_by=approved_by)
+    db.commit()
+    return jsonable_encoder(pay.summary(db, o, user))
+
+
+class LinkOrdersIn(BaseModel):  # v2.115
+    order_ids: list[int] = Field(min_length=1, max_length=20)
+
+
+@router.get("/orders/{order_id}/payments/link-candidates")
+def payment_link_candidates(order_id: int, user: CurrentUser, db: DbDep) -> dict:
+    """v2.115: the client's other orders (same phone / GSTIN) that can be linked with this one."""
+    from app.services import order_payments as pay
+
+    o = svc.get_order(db, user, order_id)
+    return jsonable_encoder({"orders": pay.link_candidates(db, user, o)})
+
+
+@router.post("/orders/{order_id}/payments/link")
+def payment_link(order_id: int, payload: LinkOrdersIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    """v2.115: link the client's orders in the ledger — their payments are checked together."""
+    from app.services import order_payments as pay
+
+    o = svc.get_order(db, user, order_id)
+    pay.link(db, user, o, payload.order_ids, ip=client_ip(request))
+    db.commit()
+    return jsonable_encoder(pay.summary(db, o, user))
+
+
+@router.post("/orders/{order_id}/payments/unlink")
+def payment_unlink(order_id: int, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    from app.services import order_payments as pay
+
+    o = svc.get_order(db, user, order_id)
+    pay.unlink(db, user, o, ip=client_ip(request))
+    db.commit()
+    return jsonable_encoder(pay.summary(db, o, user))
+
+
 @router.post("/payments/read-proof")
 async def read_payment_proof(user: CurrentUser, file: UploadFile = File(...)) -> dict:
     """v2.35: read the UTR / reference / cheque number from a payment screenshot (Groq vision AI), before saving."""

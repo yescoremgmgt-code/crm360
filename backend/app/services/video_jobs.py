@@ -63,6 +63,7 @@ ACTIONS = {
     "updated": "edited the job", "level1_approved": "approved it — sent to the client",
     "client_approved": "recorded: client approved ✓", "client_rejected": "recorded: client asked for changes",
     "posted": "marked it posted", "unposted": "undid posted",
+    "graphics_count": "corrected the graphics count",
 }
 
 
@@ -314,6 +315,8 @@ def job_out(db: Session, j: VideoJob, user: User, *, files: dict[int, list[Video
     }
     if fl is not None:
         out["output_count"] = sum(1 for f in fl if f.kind == "output")
+        if j.kind == "graphic":  # v2.114
+            out["graphics"] = j.graphics_count if j.graphics_count is not None else max(1, sum(file_graphics(f) for f in fl))
     return out
 
 
@@ -378,6 +381,7 @@ def file_out(f: VideoJobFile, job_id: int) -> dict:
     return {"id": f.id, "kind": f.kind, "name": f.name, "content_type": f.content_type, "size_bytes": f.size_bytes,
             "inline": f.content_type in INLINE, "uploaded_by": f.uploaded_by.full_name if f.uploaded_by else None,
             "uploaded_by_id": f.uploaded_by_id, "created_at": f.created_at.isoformat(),
+            "page_count": f.page_count if _is_pdf(f) else None, "graphics": file_graphics(f),
             "url": f"/api/video-jobs/{job_id}/files/{f.id}"}
 
 
@@ -392,6 +396,15 @@ def detail(db: Session, user: User, job_id: int) -> dict:
     mine = j.editor_id == user.id
     closed = j.status in ("verified", "cancelled")
     out = job_out(db, j, user)
+    if j.kind == "graphic":  # v2.114: the designer's work counted in graphics
+        _fill_page_counts(db, [f for f in fl if f.kind == "output"])
+        from_files = max(1, sum(file_graphics(f) for f in fl))
+        by = db.get(User, j.graphics_count_by_id) if j.graphics_count_by_id else None
+        out["graphics_info"] = {
+            "count": j.graphics_count if j.graphics_count is not None else from_files, "from_files": from_files,
+            "corrected": j.graphics_count is not None, "by": by.full_name if by else None,
+            "at": j.graphics_count_at.isoformat() if j.graphics_count_at else None,
+        }
     out.update({
         "instructions": j.instructions,
         "files": [file_out(f, j.id) for f in fl],
@@ -409,6 +422,7 @@ def detail(db: Session, user: User, job_id: int) -> dict:
             "manage": _may_manage(user, j) and not closed,
             "reopen": is_boss(user) and closed and not j.posted_on,
             "comment": True,
+            "correct_graphics": is_boss(user) and j.kind == "graphic",
         },
         "chunk_size": CHUNK, "max_file_bytes": MAX_FILE, "categories": CATEGORIES,
     })
@@ -770,10 +784,13 @@ def _finish(db: Session, user: User, up: VideoJobUpload) -> VideoJobFile:
     f = VideoJobFile(job_id=up.job_id, kind=up.kind, name=up.name, stored_filename=stored,
                      content_type=mimetypes.guess_type(up.name)[0] or "application/octet-stream", size_bytes=size,
                      sha256=h.hexdigest(), uploaded_by_id=user.id)
+    if up.kind == "output" and _is_pdf(f):  # v2.114: each page of a finished PDF is one graphic
+        f.page_count = pdf_pages(job_dir(up.job_id) / stored) or 0
     db.add(f)
     db.delete(up)
     if j is not None:
-        _event(db, j, user, "file_added", f"{up.name} ({_gb(size)}){' — reference' if up.kind == 'reference' else ''}")
+        pages = f" · {f.page_count} page{'s' if f.page_count != 1 else ''}" if f.page_count else ""
+        _event(db, j, user, "file_added", f"{up.name} ({_gb(size)}{pages}){' — reference' if up.kind == 'reference' else ''}")
     db.flush()
     return f
 
@@ -903,6 +920,114 @@ def posts_of(j: VideoJob, slides: dict[int, int]) -> int:
     """v2.57 (Boss, 10 Dec 2026): every slide of a carousel counts as one post — a carousel of 8 slides = 8 posts.
     Slides are the finished images uploaded on the job; any other design or video counts as 1."""
     return max(1, slides.get(j.id, 0)) if j.category == "carousel" else 1
+
+
+# ----------------------------------------------------------------------------- v2.114: graphics count (designer's work)
+# Boss (1 Jan 2027): designers upload finished graphics as PDFs and one PDF can hold several graphics, so a designer's work
+# counts every graphic: each finished image = 1, each finished PDF = its number of pages. Other files (PSD, ZIP, video)
+# don't add to it; a graphic job always counts at least 1. The Boss can correct a job's count. Only the designer's work
+# (Design Analytics) uses this — the client's monthly plan and client page keep counting posts as before.
+
+PDF_TYPE = "application/pdf"
+
+
+def _is_pdf(f: VideoJobFile) -> bool:
+    return f.content_type == PDF_TYPE or (f.name or "").lower().endswith(".pdf")
+
+
+def pdf_pages(path: Path) -> int | None:
+    """Number of pages in a PDF, or None if it can't be read."""
+    try:
+        from pypdf import PdfReader  # type: ignore
+        return len(PdfReader(str(path)).pages)
+    except Exception:  # noqa: BLE001 — not installed or unreadable: try pdfplumber
+        pass
+    try:
+        import pdfplumber  # type: ignore
+        with pdfplumber.open(str(path)) as pdf:
+            return len(pdf.pages)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def file_graphics(f: VideoJobFile) -> int:
+    """How many graphics one finished file is: an image = 1, a PDF = its pages (1 if unknown), anything else = 0."""
+    if f.kind != "output" or f.deleted_at is not None:
+        return 0
+    if _is_pdf(f):
+        return max(1, f.page_count or 1)
+    return 1 if (f.content_type or "").startswith("image/") else 0
+
+
+def _fill_page_counts(db: Session, files: list[VideoJobFile], limit: int = 300) -> None:
+    """PDFs uploaded before v2.114 have no page count yet: read them once and save it (in a session of its own, so the
+    caller's objects aren't expired). A PDF that can't be read is saved as 0 = counts as 1."""
+    todo = [f for f in files if _is_pdf(f) and f.page_count is None][:limit]
+    if not todo:
+        return
+    found: dict[int, int] = {}
+    for f in todo:
+        path = root() / str(int(f.job_id)) / f.stored_filename
+        n = pdf_pages(path) if path.exists() else None
+        found[f.id] = n or 0
+        f.page_count = n or 0
+    from sqlalchemy import update
+    with Session(bind=db.get_bind()) as s:
+        for fid, n in found.items():
+            s.execute(update(VideoJobFile).where(VideoJobFile.id == fid).values(page_count=n))
+        s.commit()
+    for f in todo:  # the caller's copies already carry the value; don't let a later flush write them again
+        try:
+            from sqlalchemy.orm.attributes import set_committed_value
+            set_committed_value(f, "page_count", f.page_count)
+        except Exception:  # noqa: BLE001
+            pass
+
+
+def graphics_counts(db: Session, job_ids: list[int]) -> dict[int, int]:
+    """v2.114: graphics counted from the finished files of each job."""
+    if not job_ids:
+        return {}
+    files = list(db.scalars(select(VideoJobFile).where(VideoJobFile.job_id.in_(job_ids), VideoJobFile.kind == "output",
+                                                      VideoJobFile.deleted_at.is_(None))))
+    _fill_page_counts(db, files)
+    out: dict[int, int] = {}
+    for f in files:
+        out[f.job_id] = out.get(f.job_id, 0) + file_graphics(f)
+    return out
+
+
+def graphics_of(j: VideoJob, counts: dict[int, int]) -> int:
+    """A designer's work for one job: the Boss's correction if set, else the graphics in its files (at least 1).
+    Videos count 1 each."""
+    if j.kind != "graphic":
+        return 1
+    if j.graphics_count is not None:
+        return j.graphics_count
+    return max(1, counts.get(j.id, 0))
+
+
+def set_graphics_count(db: Session, user: User, job_id: int, count: int | None) -> None:
+    """The Boss corrects how many graphics a job counts as (None = count from the files again)."""
+    if not is_boss(user):
+        raise ForbiddenError("Only the Boss can correct the graphics count.")
+    j = _job(db, user, job_id)
+    if j.kind != "graphic":
+        raise ServiceError("Only graphic jobs have a graphics count.")
+    if count is not None and not (1 <= int(count) <= 500):
+        raise ServiceError("Write a number from 1 to 500.", field="count")
+    auto = graphics_of(j, graphics_counts(db, [j.id])) if j.graphics_count is None else None
+    before = j.graphics_count if j.graphics_count is not None else auto
+    if count is None:
+        j.graphics_count = j.graphics_count_by_id = j.graphics_count_at = None
+        _event(db, j, user, "graphics_count", f"went back to counting from the files (was {before})")
+    else:
+        j.graphics_count = int(count)
+        j.graphics_count_by_id = user.id
+        j.graphics_count_at = utcnow()
+        _event(db, j, user, "graphics_count", f"set the count to {int(count)} graphic{'s' if int(count) != 1 else ''}"
+                                              f" (was {before})")
+    db.flush()
 
 
 def client_jobs(db: Session, user: User, client_id: int) -> dict:

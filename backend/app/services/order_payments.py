@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import UploadFile
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, selectinload
 
 from app.models import OrderFile, OrderPayment, SalesOrder, User
@@ -129,14 +129,17 @@ def payments(db: Session, o: SalesOrder) -> list[OrderPayment]:
 
 
 def needs_check_to_count(p: OrderPayment) -> bool:
-    """v2.35: cheques, and proofs with no UTR / reference number, count only once the Boss or Accounts verify them."""
-    return p.mode == "cheque" or (p.no_proof and p.file_id is not None)
+    """v2.35: cheques, and proofs with no UTR / reference number, count only once the Boss or Accounts verify them.
+    v2.115: so do cash / manual payments entered without a screenshot."""
+    return p.mode == "cheque" or (p.no_proof and p.file_id is not None) or bool(getattr(p, "manual", False))
 
 
 def _counted(rows: list[OrderPayment], verified_only: bool) -> list[OrderPayment]:
     # (cheques and no-reference proofs can still be submitted with; every gate that moves the order on — management
     # approval, plate, dispatch — already needs the payment verified, and these are never verified automatically)
-    return [p for p in rows if p.status == "verified" or (not verified_only and p.status == "pending")]
+    # v2.115 (Boss, 1 Jan 2027): a cash / manual payment (no screenshot) counts only after it is verified.
+    return [p for p in rows if p.status == "verified"
+            or (not verified_only and p.status == "pending" and not getattr(p, "manual", False))]
 
 
 def satisfied(rows: list[OrderPayment], o: SalesOrder, cp: str, *, verified_only: bool) -> bool:
@@ -146,9 +149,197 @@ def satisfied(rows: list[OrderPayment], o: SalesOrder, cp: str, *, verified_only
     amount = o.amount_total
     if amount is not None and amount > 0 and total >= amount:
         return True  # fully paid: every remaining checkpoint passes
+    # v2.115: orders linked in the client's ledger are checked together
+    grp = _link_totals(o, verified_only)
+    if grp is not None:
+        if grp["amount"] > 0 and total + grp["paid"] >= (amount or Decimal("0")) + grp["amount"]:
+            return True  # the linked orders together are fully paid
+        if cp in ("advance", "second") and grp["surplus"] > 0:
+            return True  # another linked order was paid more than its amount: that extra covers this stage
     if cp == "final" and amount is not None and amount > 0:
         return False  # the final payment must clear the balance
     return any(p.checkpoint == cp for p in use)
+
+
+# ----------------------------------------------------------------------------- v2.115: linked orders
+# Boss (1 Jan 2027): one client, two orders — one paid less, the other more. A salesperson links the client's orders
+# in the ledger; their payments are then checked together: if together they are fully paid, every linked order passes
+# every payment check (advance, 2nd, final before dispatch); extra paid on one order also covers another's advance / 2nd.
+# Each order keeps its own amount, payments and bill.
+
+LINKABLE_EXCLUDE = ("cancelled",)
+
+
+def linked_orders(db: Session, o: SalesOrder) -> list[SalesOrder]:
+    """The orders linked with this one (main orders, not cancelled), this one included; [o] when not linked."""
+    o = _root(o)
+    if o.pay_link_id is None:
+        return [o]
+    rows = list(db.scalars(select(SalesOrder).where(SalesOrder.pay_link_id == o.pay_link_id,
+                                                    SalesOrder.parent_id.is_(None),
+                                                    SalesOrder.stage.not_in(LINKABLE_EXCLUDE)).order_by(SalesOrder.id)))
+    if not any(x.id == o.id for x in rows):
+        rows.append(o)
+    return rows
+
+
+def _link_totals(o: SalesOrder, verified_only: bool) -> dict | None:
+    """Totals of the OTHER linked orders: amount, paid (counted the same way) and surplus (paid above their amount)."""
+    if getattr(o, "pay_link_id", None) is None:
+        return None
+    from sqlalchemy.orm import object_session
+
+    db = object_session(o)
+    if db is None:
+        return None
+    others = [x for x in linked_orders(db, o) if x.id != o.id]
+    if not others:
+        return None
+    pays = list(db.scalars(select(OrderPayment).where(OrderPayment.order_id.in_([x.id for x in others]))))
+    by: dict[int, Decimal] = {}
+    for p in _counted(pays, verified_only):
+        by[p.order_id] = by.get(p.order_id, Decimal("0")) + p.amount
+    amount = sum((x.amount_total or Decimal("0") for x in others), Decimal("0"))
+    paid = sum(by.values(), Decimal("0"))
+    surplus = sum((max(Decimal("0"), by.get(x.id, Decimal("0")) - x.amount_total) for x in others
+                   if x.amount_total is not None and x.amount_total > 0), Decimal("0"))
+    return {"amount": amount, "paid": paid, "surplus": surplus}
+
+
+def _same_client(a: SalesOrder, b: SalesOrder) -> bool:
+    from app.services.client_ledger import digits10
+
+    pa, pb = digits10(a.customer_phone), digits10(b.customer_phone)
+    if pa and len(pa) == 10 and pa == pb:
+        return True
+    ga, gb = (a.gstin or "").strip().upper(), (b.gstin or "").strip().upper()
+    return bool(ga and ga == gb)
+
+
+def can_link(user: User, o: SalesOrder) -> bool:
+    """v2.115: every salesperson (the order's salesperson, any sales role), management and the Boss."""
+    o = _root(o)
+    return o.stage != "cancelled" and (can_add(user, o) or base.has_role(user, "salesperson"))
+
+
+def link_candidates(db: Session, user: User, o: SalesOrder) -> list[dict]:
+    """The client's other orders (same phone number or GSTIN) that can be linked with this one."""
+    from app.services.client_ledger import _phone_col, digits10
+
+    o = _root(o)
+    if not can_link(user, o):
+        raise ForbiddenError("Only salespeople, management and the Boss can link orders.")
+    conds = []
+    ph = digits10(o.customer_phone)
+    if len(ph) == 10:
+        conds.append(_phone_col(SalesOrder.customer_phone) == ph)
+    if (o.gstin or "").strip():
+        conds.append(func.upper(func.btrim(SalesOrder.gstin)) == o.gstin.strip().upper())
+    if not conds:
+        return []
+    from sqlalchemy import or_
+
+    rows = db.scalars(select(SalesOrder).where(or_(*conds), SalesOrder.id != o.id, SalesOrder.parent_id.is_(None),
+                                               SalesOrder.stage.not_in(LINKABLE_EXCLUDE))
+                      .order_by(SalesOrder.id.desc()).limit(50)).all()
+    mine = {x.id for x in linked_orders(db, o)}
+    out = []
+    for x in rows:
+        if x.stage == "sales" and x.stage_status == "draft":
+            continue
+        s = _order_money(db, x)
+        out.append({"id": x.id, "order_code": x.order_code, "customer_name": x.customer_name, "stage": x.stage,
+                    "stage_label": base.status_label(x.stage, x.stage_status),
+                    "amount_total": x.amount_total, "received": s["received"], "linked": x.id in mine,
+                    "other_group": x.pay_link_id is not None and x.id not in mine})
+    return out
+
+
+def _order_money(db: Session, x: SalesOrder) -> dict:
+    rows = list(db.scalars(select(OrderPayment).where(OrderPayment.order_id == x.id, OrderPayment.status != "rejected")))
+    received = sum((p.amount for p in rows), Decimal("0"))
+    return {"received": received, "balance": (x.amount_total - received) if x.amount_total is not None else None}
+
+
+def link(db: Session, user: User, o: SalesOrder, other_ids: list[int], *, ip: str | None) -> SalesOrder:
+    o = _root(o)
+    if not can_link(user, o):
+        raise ForbiddenError("Only salespeople, management and the Boss can link orders.")
+    ids = [int(i) for i in dict.fromkeys(other_ids or []) if int(i) != o.id]
+    if not ids:
+        raise ServiceError("Choose the order(s) to link with this one.")
+    others = list(db.scalars(select(SalesOrder).where(SalesOrder.id.in_(ids))))
+    if len(others) != len(ids):
+        raise NotFoundError("Order not found.")
+    for x in others:
+        if x.parent_id is not None:
+            raise ServiceError(f"{x.order_code} is a product of another order — link its main order instead.")
+        if x.stage in LINKABLE_EXCLUDE:
+            raise ServiceError(f"{x.order_code} is cancelled.")
+        if not _same_client(o, x):
+            raise ServiceError(f"{x.order_code} is not the same client (different phone number and GSTIN).")
+    # everything already linked with any of them joins one group, named after its first order
+    members: dict[int, SalesOrder] = {}
+    for x in [o, *others]:
+        for y in linked_orders(db, x):
+            members[y.id] = y
+    gid = min(members)
+    codes = ", ".join(m.order_code for m in sorted(members.values(), key=lambda m: m.id))
+    for m in members.values():
+        if m.pay_link_id != gid:
+            was_alone = m.pay_link_id is None
+            m.pay_link_id = gid
+            if was_alone or m.id == o.id:
+                base._event(db, m, user, "order.payments_linked", ip=ip,
+                            remarks=f"Payments checked together with: {codes}")
+    db.flush()
+    to = {m.salesperson_id for m in members.values()} - {None, user.id}
+    if to:
+        base._notify(db, list(to), type="order.payments_linked", title=f"Orders linked in the ledger: {codes}",
+                     body=f"{o.customer_name} — payments are now checked together. Linked by {user.full_name}.",
+                     order=o, actor=user)
+    return o
+
+
+def unlink(db: Session, user: User, o: SalesOrder, *, ip: str | None) -> SalesOrder:
+    o = _root(o)
+    if not can_link(user, o):
+        raise ForbiddenError("Only salespeople, management and the Boss can unlink orders.")
+    if o.pay_link_id is None:
+        raise ServiceError("This order isn't linked.")
+    gid = o.pay_link_id
+    rest = [x for x in linked_orders(db, o) if x.id != o.id]
+    o.pay_link_id = None
+    base._event(db, o, user, "order.payments_unlinked", ip=ip,
+                remarks="Unlinked from " + ", ".join(x.order_code for x in rest))
+    if len(rest) == 1:  # a group of one is no group
+        rest[0].pay_link_id = None
+        base._event(db, rest[0], user, "order.payments_unlinked", ip=ip, remarks=f"Unlinked from {o.order_code}")
+    elif rest and gid == o.id:  # the group was named after this order: rename it after the next one
+        new = min(x.id for x in rest)
+        for x in rest:
+            x.pay_link_id = new
+    db.flush()
+    return o
+
+
+def link_info(db: Session, o: SalesOrder) -> dict | None:
+    """For the Payments section: the linked orders and their totals together."""
+    o = _root(o)
+    if o.pay_link_id is None:
+        return None
+    members = linked_orders(db, o)
+    if len(members) < 2:
+        return None
+    rows = []
+    amount = received = Decimal("0")
+    for m in members:
+        s = _order_money(db, m)
+        amount += m.amount_total or Decimal("0")
+        received += s["received"]
+        rows.append({"id": m.id, "order_code": m.order_code, "amount_total": m.amount_total, "received": s["received"],
+                     "balance": s["balance"], "this": m.id == o.id})
+    return {"orders": rows, "amount_total": amount, "received": received, "balance": amount - received}
 
 
 def next_checkpoint(rows: list[OrderPayment], o: SalesOrder) -> str:
@@ -230,6 +421,8 @@ def summary(db: Session, o: SalesOrder, user: User | None = None, rows: list[Ord
                                  and o.stage not in ("completed", "cancelled")
                                  and not satisfied(rows, o, "second", verified_only=False)),
         "approvers": APPROVERS,
+        "link": link_info(db, o),  # v2.115: orders of this client checked together
+        "can_link": bool(user and can_link(user, o)),
         "can_choose_checkpoint": bool(user and base.has_role(user, "management")),  # v2.43 / v2.45.1
         "stages": stage_groups(rows),  # v2.34
         "items": [payment_out(p) | {"can_edit": bool(user and can_edit(user, o, p)),
@@ -246,6 +439,7 @@ def payment_out(p: OrderPayment) -> dict:
         "mode": p.mode, "mode_label": MODES.get(p.mode, p.mode), "paid_on": p.paid_on, "reference": p.reference,
         "note": p.note, "status": p.status, "file_id": p.file_id,
         "approved_by": p.approved_by,  # v2.113
+        "manual": bool(getattr(p, "manual", False)),  # v2.115: cash / manual entry without a screenshot
         "file_name": p.file.original_filename if p.file else None,
         "file_type": p.file.content_type if p.file else None,
         "added_by": p.added_by.full_name if p.added_by else "From old sale order", "added_at": p.added_at,
@@ -266,6 +460,18 @@ def _money(v: Decimal | None) -> str:
 
 # ----------------------------------------------------------------------------- gates (called from the order steps)
 
+def _waiting_manual(rows: list[OrderPayment]) -> str:
+    """v2.115: ' A cash payment of ₹X is waiting …' when an unverified hand-entered payment is why a gate is closed."""
+    w = [p for p in rows if getattr(p, "manual", False) and p.status == "pending"]
+    if not w:
+        return ""
+    amt = sum((p.amount for p in w), Decimal("0"))
+    return (f" A payment of {_money(amt)} entered by hand (cash / no screenshot) is waiting for the Boss or Accounts"
+            " to verify it — it counts once verified.")
+
+
+
+
 def require_attached_for_submit(db: Session, o: SalesOrder) -> None:
     o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later:  # v2.37: credit order — no payment needed (the amount still is, for "Payment due")
@@ -274,8 +480,9 @@ def require_attached_for_submit(db: Session, o: SalesOrder) -> None:
         return
     if not o.is_old and (o.amount_total is None or o.amount_total <= 0):
         raise ServiceError("Enter the order amount before submitting (Amount section).", field="amount_total")
-    if not satisfied(payments(db, o), o, "advance", verified_only=False):
-        raise ServiceError("Attach the advance payment proof before submitting (Payments section).")
+    rows = payments(db, o)
+    if not satisfied(rows, o, "advance", verified_only=False):
+        raise ServiceError("Attach the advance payment proof before submitting (Payments section)." + _waiting_manual(rows))
 
 
 # v2.58 (Boss, 11 Dec 2026): payments are still verified, but verification no longer holds up any stage — the
@@ -285,17 +492,19 @@ def require_verified_advance(db: Session, o: SalesOrder) -> None:
     o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later:  # v2.37: credit order — paid later
         return
-    if not satisfied(payments(db, o), o, "advance", verified_only=False):  # v2.58: attached is enough
-        raise ServiceError("No advance payment proof on this order yet. The salesperson must attach it.")
+    rows = payments(db, o)
+    if not satisfied(rows, o, "advance", verified_only=False):  # v2.58: attached is enough
+        raise ServiceError("No advance payment proof on this order yet. The salesperson must attach it." + _waiting_manual(rows))
 
 
 def require_attached_second(db: Session, o: SalesOrder) -> None:
     o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later or o.second_waived_at is not None:  # v2.37 credit order; v2.113 allowed by Boss / Lallan Sir
         return
-    if not satisfied(payments(db, o), o, "second", verified_only=False):
+    rows = payments(db, o)
+    if not satisfied(rows, o, "second", verified_only=False):
         raise ServiceError("Attach the 2nd payment proof before approving for plate (Payments section), "
-                           "or ask the Boss / Lallan Sir to allow it without one.")
+                           "or ask the Boss / Lallan Sir to allow it without one." + _waiting_manual(rows))
 
 
 def require_verified_second(db: Session, o: SalesOrder) -> None:
@@ -304,8 +513,9 @@ def require_verified_second(db: Session, o: SalesOrder) -> None:
         return
     if o.second_waived_at is not None:  # v2.113: the Boss / Lallan Sir allowed it (client paid 50% at once)
         return
-    if not satisfied(payments(db, o), o, "second", verified_only=False):  # v2.58: attached is enough
-        raise ServiceError("No 2nd payment proof on this order yet.")
+    rows = payments(db, o)
+    if not satisfied(rows, o, "second", verified_only=False):  # v2.58: attached is enough
+        raise ServiceError("No 2nd payment proof on this order yet." + _waiting_manual(rows))
 
 
 def require_verified_final(db: Session, o: SalesOrder) -> None:
@@ -317,8 +527,9 @@ def require_verified_final(db: Session, o: SalesOrder) -> None:
         return
     s = summary(db, o, rows=rows)
     if o.amount_total:
-        raise ServiceError(f"Final payment needed before dispatch: balance {_money(s['balance'])} is unpaid.")
-    raise ServiceError("Final payment proof needed before dispatch.")
+        raise ServiceError(f"Final payment needed before dispatch: balance {_money(s['balance'])} is unpaid."
+                           + _waiting_manual(rows))
+    raise ServiceError("Final payment proof needed before dispatch." + _waiting_manual(rows))
 
 
 def after_packaging_completed(db: Session, user: User, o: SalesOrder) -> None:
@@ -425,6 +636,71 @@ async def add(db: Session, user: User, o: SalesOrder, upload: UploadFile | None,
     base._notify(db, [u for u in verifiers(db) if u.id != user.id], type="order.payment_check",
                  title=f"Check payment — {o.order_code}: {_money(amount)} ({CHECKPOINTS[cp]})",
                  body=f"{o.customer_name} · {MODES[mode]} · added by {user.full_name}", order=o, actor=user)
+    return p
+
+
+# ----------------------------------------------------------------------------- v2.115: cash / manual payment
+
+async def add_manual(db: Session, user: User, o: SalesOrder, upload: UploadFile | None, *, amount: Decimal, mode: str,
+                     paid_on: date, reference: str | None, note: str | None, ip: str | None,
+                     checkpoint: str | None = None, approved_by: str | None = None) -> OrderPayment:
+    """Boss (1 Jan 2027): some clients pay cash, so there is no screenshot. Any salesperson enters the payment by hand
+    (a receipt photo is optional). It waits for the Boss / Accounts to verify it, and counts only after that."""
+    o = _root(o)
+    if approved_by not in APPROVERS:
+        raise ServiceError("Choose who approved this payment.", field="approved_by")
+    if not can_add(user, o):
+        raise ForbiddenError("Only the order's salesperson, management or the Boss can add payments.")
+    if amount is None or amount <= 0:
+        raise ServiceError("Enter the amount received.", field="amount")
+    if mode not in MODES:
+        raise ServiceError("Choose how it was paid.", field="mode")
+    from app.services.tasks import today
+
+    if paid_on > today():
+        raise ServiceError("The payment date can't be in the future.", field="paid_on")
+    if paid_on < today() - timedelta(days=400):
+        raise ServiceError("That payment date is too old.", field="paid_on")
+    note = " ".join((note or "").split())[:1000]
+    if mode != "cash" and len(note) < 3:
+        raise ServiceError("Write a note — why there is no screenshot for this payment.", field="note")
+    reference = (reference or "").strip()[:80]
+    if reference and mode in ("upi", "bank", "card", "cheque"):
+        from app.services.bank_reconcile import norm
+
+        used = db.execute(select(OrderPayment.reference, SalesOrder.order_code)
+                          .join(SalesOrder, SalesOrder.id == OrderPayment.order_id)
+                          .where(OrderPayment.status != "rejected", OrderPayment.reference.is_not(None))).all()
+        same = [code for ref, code in used if norm(ref) == norm(reference)]
+        if same:
+            raise ServiceError(f"This reference number is already used on {same[0]}. One payment can't be used twice.",
+                               field="reference")
+    file_id = None
+    if upload is not None and (upload.filename or ""):
+        original, stored, size, sha, ctype = await store_validated_upload(upload, base.order_dir(o.id))
+        if ctype not in PROOF_TYPES:
+            (base.order_dir(o.id) / stored).unlink(missing_ok=True)
+            raise ServiceError("The receipt photo must be a photo (JPG/PNG) or a PDF.", field="file")
+        f = OrderFile(order_id=o.id, category="payment", original_filename=original, stored_filename=stored,
+                      content_type=ctype, size_bytes=size, sha256=sha, uploaded_by_id=user.id)
+        db.add(f)
+        db.flush()
+        file_id = f.id
+    rows = payments(db, o)
+    cp = pick_checkpoint(user, rows, o, checkpoint)
+    p = OrderPayment(order_id=o.id, checkpoint=cp, amount=amount, mode=mode, paid_on=paid_on,
+                     reference=reference or None, note=note or None, file_id=file_id, status="pending",
+                     added_by_id=user.id, added_at=utcnow(), approved_by=approved_by, manual=True)
+    db.add(p)
+    db.flush()
+    base._event(db, o, user, "order.payment_added", ip=ip,
+                remarks=f"Entered by hand ({MODES[mode]}, no screenshot) — counts once the Boss or Accounts verify it.",
+                details={"checkpoint": CHECKPOINTS[cp], "amount": str(amount), "mode": MODES[mode],
+                         "paid_on": paid_on.isoformat(), "reference": p.reference, "manual": True})
+    base._notify(db, [u for u in verifiers(db) if u.id != user.id], type="order.payment_check",
+                 title=f"Verify {MODES[mode].lower()} payment — {o.order_code}: {_money(amount)} ({CHECKPOINTS[cp]})",
+                 body=f"{o.customer_name} · entered by hand by {user.full_name} (no screenshot) · approved by {approved_by}",
+                 order=o, actor=user)
     return p
 
 

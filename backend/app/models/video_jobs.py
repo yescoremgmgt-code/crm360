@@ -54,6 +54,10 @@ class VideoJob(Base):
     posted_link: Mapped[str | None] = mapped_column(String(500))
     posted_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # v2.114: the Boss's correction of how many graphics this job counts as (None = counted from the files)
+    graphics_count: Mapped[int | None] = mapped_column(Integer)
+    graphics_count_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    graphics_count_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     client: Mapped[VideoClient | None] = relationship()
     mk_client: Mapped["MkClient | None"] = relationship("MkClient")
@@ -72,6 +76,7 @@ class VideoJobFile(Base):
     content_type: Mapped[str] = mapped_column(String(120), nullable=False)
     size_bytes: Mapped[int] = mapped_column(BigInteger, nullable=False)
     sha256: Mapped[str | None] = mapped_column(String(64))
+    page_count: Mapped[int | None] = mapped_column(Integer)  # v2.114: pages of a PDF (each page = one graphic)
     uploaded_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = created_at_col()
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

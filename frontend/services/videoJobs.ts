@@ -13,7 +13,7 @@ export interface VideoJob {
   id: number; code: string; title: string; status: VideoStatus; status_label: string;
   client: Ref | null; editor: Ref | null; giver: Ref | null; self_created: boolean;
   due_date: string | null; overdue: boolean; created_at: string; submitted_at: string | null; verified_at: string | null;
-  return_note: string | null; output_count?: number;
+  return_note: string | null; output_count?: number; graphics?: number;
   kind: JobKind; category: string | null; category_label: string; job_date: string | null;
   internal_rejections: number; client_rejections: number; client_feedback: string | null;
   posted_on: string | null; posted_platform: string | null; posted_link: string | null;
@@ -22,6 +22,7 @@ export interface VideoJob {
 export interface VideoFile {
   id: number; kind: "reference" | "output"; name: string; content_type: string; size_bytes: number; inline: boolean;
   uploaded_by: string | null; uploaded_by_id: number | null; created_at: string; url: string;
+  page_count?: number | null; graphics?: number;
 }
 
 export interface VideoJobDetail extends VideoJob {
@@ -29,7 +30,9 @@ export interface VideoJobDetail extends VideoJob {
   events: { id: number; action: string; label: string; note: string | null; actor: string; created_at: string }[];
   pending_uploads: { upload_id: string; name: string; kind: string; size_bytes: number; received_bytes: number }[];
   can: { start: boolean; upload_output: boolean; upload_reference: boolean; submit: boolean; check: boolean;
-    client_decide?: boolean; manage: boolean; reopen: boolean; comment: boolean };
+    client_decide?: boolean; manage: boolean; reopen: boolean; comment: boolean; correct_graphics?: boolean };
+  /** v2.114: graphic jobs — images = 1 each, PDFs = their pages; the Boss can correct it */
+  graphics_info?: { count: number; from_files: number; corrected: boolean; by: string | null; at: string | null };
   chunk_size: number; max_file_bytes: number; categories?: Record<string, string>;
 }
 
@@ -73,6 +76,9 @@ export const videoJobsService = {
     api<VideoJobDetail>(`/video-jobs/${id}/client-decision`, { method: "POST", body: { approved, feedback: feedback || null } }),
   reassign: (id: number, editorId: number, note?: string) =>
     api<VideoJobDetail>(`/video-jobs/${id}/reassign`, { method: "POST", body: { editor_id: editorId, note: note ?? null } }),
+  /** v2.114: Boss — set how many graphics a job counts as (null = count from the files) */
+  setGraphicsCount: (id: number, count: number | null) =>
+    api<VideoJobDetail>(`/video-jobs/${id}/graphics-count`, { method: "PUT", body: { count } }),
   removeFile: (id: number, fileId: number) => api<VideoJobDetail>(`/video-jobs/${id}/files/${fileId}`, { method: "DELETE" }),
   cancelUpload: (id: number, uploadId: string) => api(`/video-jobs/${id}/uploads/${uploadId}`, { method: "DELETE" }),
 
