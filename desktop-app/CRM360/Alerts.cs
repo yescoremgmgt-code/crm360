@@ -3,6 +3,7 @@
 //              hours). It closes only when the call is logged (Connected / Not connected here, or anything in the CRM).
 //   missed   — Boss / management: a designer missed the call deadline.
 //   approval — Lallan Sir / Boss: a final copy waiting for approval.
+//   payment  — v2.116 (app 1.0.3): Boss / Satish Sir: a payment was uploaded — verify it.
 using System;
 using System.Collections.Generic;
 using System.Drawing;
@@ -30,6 +31,11 @@ namespace Crm360
         public long LateMinutes;
         public long WaitingMinutes;
         public long Images;
+        public string Amount;   // v2.116: payment pop-up
+        public long Count;
+        public string Modes;
+        public string AddedBy;
+        public bool Manual;
     }
 
     internal static class Sound
@@ -131,7 +137,8 @@ namespace Crm360
             _main = main;
             Info = info;
             bool call = info.Kind == "call";
-            Text = call ? "NEW ORDER — call the client" : info.Kind == "missed" ? "Missed client call" : "Final copy to approve";
+            bool payment = info.Kind == "payment";
+            Text = call ? "NEW ORDER — call the client" : info.Kind == "missed" ? "Missed client call" : payment ? "Verify payment" : "Final copy to approve";
             Icon = main.Icon;
             SuspendLayout();
             AutoScaleDimensions = new SizeF(96F, 96F);
@@ -143,17 +150,17 @@ namespace Crm360
             TopMost = true;
             ShowInTaskbar = true;
             StartPosition = FormStartPosition.Manual;
-            ClientSize = new Size(560, call ? 430 : 300);
+            ClientSize = new Size(560, call ? 430 : payment ? 330 : 300);
             BackColor = Color.White;
             Font = new Font("Segoe UI", 10f);
 
-            var head = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = call ? Color.FromArgb(220, 38, 38) : info.Kind == "missed" ? Color.FromArgb(153, 27, 27) : Color.FromArgb(67, 56, 202) };
+            var head = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = call ? Color.FromArgb(220, 38, 38) : info.Kind == "missed" ? Color.FromArgb(153, 27, 27) : payment ? Color.FromArgb(4, 120, 87) : Color.FromArgb(67, 56, 202) };
             _title.Dock = DockStyle.Fill;
             _title.ForeColor = Color.White;
             _title.Font = new Font("Segoe UI", 15f, FontStyle.Bold);
             _title.TextAlign = ContentAlignment.MiddleLeft;
             _title.Padding = new Padding(16, 0, 0, 0);
-            _title.Text = call ? "NEW ORDER — CALL THE CLIENT NOW" : info.Kind == "missed" ? "MISSED CLIENT CALL" : "FINAL COPY TO APPROVE";
+            _title.Text = call ? "NEW ORDER — CALL THE CLIENT NOW" : info.Kind == "missed" ? "MISSED CLIENT CALL" : payment ? "₹  PAYMENT UPLOADED — VERIFY IT" : "FINAL COPY TO APPROVE";
             head.Controls.Add(_title);
             Controls.Add(head);
 
@@ -201,6 +208,20 @@ namespace Crm360
                 y += 52;
                 _tick.Tick += (s, e) => TickDown();
                 _tick.Start();
+            }
+            else if (payment)
+            {
+                // the amount, big
+                _count.SetBounds(18, y, 524, 44);
+                _count.Font = new Font("Segoe UI", 22f, FontStyle.Bold);
+                _count.ForeColor = Color.FromArgb(4, 120, 87);
+                Controls.Add(_count);
+                y += 50;
+                StyleButton(_open, "Open & verify", Color.FromArgb(4, 120, 87), 18, y + 10, 200);
+                StyleButton(_later, "Remind me in 10 min", Color.FromArgb(100, 116, 139), 226, y + 10, 200);
+                _open.Click += (s, e) => { _main.OpenLink(Info.Link); _main.Snooze(Info.Key, TimeSpan.FromMinutes(10)); CloseNow(); };
+                _later.Click += (s, e) => { _main.Snooze(Info.Key, TimeSpan.FromMinutes(10)); CloseNow(); };
+                y += 62;
             }
             else
             {
@@ -251,6 +272,13 @@ namespace Crm360
                 _who.Text = info.Code + " · " + info.Customer + (string.IsNullOrEmpty(info.Phone) ? "" : " · " + info.Phone);
                 _line2.Text = "Designer " + info.Designer + (string.IsNullOrEmpty(info.DesignerPhone) ? "" : " (" + info.DesignerPhone + ")")
                               + " has not called — late by " + Minutes(info.LateMinutes);
+            }
+            else if (info.Kind == "payment")
+            {
+                _who.Text = info.Code + " · " + info.Customer;
+                _line2.Text = (info.Count > 1 ? info.Count + " payments · " : "") + info.Modes + (info.Manual ? " (entered by hand, no screenshot)" : "")
+                              + " · added by " + info.AddedBy + " · waiting " + Minutes(info.WaitingMinutes);
+                _count.Text = info.Amount;
             }
             else
             {

@@ -124,6 +124,57 @@ def _waiting_call():
                                     SalesOrder.designer_id.is_not(None))
 
 
+# v2.116 (Boss, 1 Jan 2027): when a payment is uploaded, a big pop-up on the Boss's and Satish Sir's PC to verify it.
+PAYMENT_ALERT_USERNAMES = {"satish"}
+PAYMENT_ALERT_HOURS = 48  # older unchecked payments stay in the CRM's "to check" list, without a pop-up
+PAYMENT_ALERT_MAX = 6  # at most this many pop-ups at once (one per order, newest first)
+
+
+def gets_payment_alerts(user: User) -> bool:
+    return base.is_admin(user) or (user.username or "").lower() in PAYMENT_ALERT_USERNAMES
+
+
+def payments_to_verify(db: Session, user: User, now: datetime | None = None) -> list[dict]:
+    """One pop-up per order with payments waiting for a check (not already confirmed by the bank statement), added in
+    the last 48 hours by someone else. It closes by itself once they are verified or rejected."""
+    if not gets_payment_alerts(user):
+        return []
+    from app.models import OrderPayment
+    from app.services import order_payments as pay
+
+    now = now or _now()
+    rows = db.scalars(select(OrderPayment).where(OrderPayment.status == "pending", OrderPayment.bank_line_id.is_(None),
+                                                 OrderPayment.added_at >= now - timedelta(hours=PAYMENT_ALERT_HOURS))
+                      .order_by(OrderPayment.added_at.desc()).limit(200)).all()
+    by: dict[int, list] = {}
+    for p in rows:
+        if p.added_by_id == user.id:
+            continue
+        by.setdefault(p.order_id, []).append(p)
+    if not by:
+        return []
+    orders = {o.id: o for o in db.scalars(select(SalesOrder).where(SalesOrder.id.in_(list(by))))}
+    area = "admin" if base.is_admin(user) else "employee"
+    out = []
+    for oid, ps in by.items():
+        o = orders.get(oid)
+        if o is None or o.stage == "cancelled":
+            continue
+        total = sum((p.amount for p in ps), 0)
+        first = min(p.added_at for p in ps)
+        who = sorted({p.added_by.full_name for p in ps if p.added_by})
+        modes = sorted({pay.MODES.get(p.mode, p.mode) for p in ps})
+        out.append({"order_id": o.id, "order_code": o.order_code, "customer": o.customer_name,
+                    "amount": f"₹{total:,.2f}".replace(".00", ""), "count": len(ps), "modes": ", ".join(modes),
+                    "added_by": ", ".join(who) or "-", "manual": any(getattr(p, "manual", False) for p in ps),
+                    "waiting_minutes": max(0, int((now - first).total_seconds() // 60)),
+                    "link": f"/{area}/orders/{o.id}", "_last": max(p.added_at for p in ps)})
+    out.sort(key=lambda r: r["_last"], reverse=True)
+    for r in out:
+        r.pop("_last", None)
+    return out[:PAYMENT_ALERT_MAX]
+
+
 def alerts(db: Session, user: User) -> dict:
     now = _now()
     out_calls, out_esc = [], []
@@ -149,6 +200,7 @@ def alerts(db: Session, user: User) -> dict:
                  | {"images": len(a["images"])} for a in prod.final_copies_waiting(db, user)]  # v2.94: Lallan Sir
     return {"name": user.full_name, "server_time": now.isoformat(), "office_open": office_open(now),
             "calls": out_calls, "escalations": out_esc, "approvals": approvals,
+            "payments": payments_to_verify(db, user, now),  # v2.116: Boss and Satish Sir
             # v2.103: the Windows app — only the Boss, Satish Sir and Lallan Sir may quit it
             "can_quit": base.is_admin(user) or base.has_role(user, "management"),
             "app_version": app_version()}

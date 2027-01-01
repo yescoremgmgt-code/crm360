@@ -386,6 +386,14 @@ namespace Crm360
                     Code = Json.Str(c, "order_code"), Customer = Json.Str(c, "customer"), Designer = Json.Str(c, "designer"),
                     WaitingMinutes = Json.Long(c, "waiting_minutes"), Images = Json.Long(c, "images"), Link = Json.Str(c, "link")
                 });
+            foreach (var c in Json.Items(d, "payments")) // v2.116: Boss / Satish Sir — verify a payment
+                want.Add(new AlertInfo
+                {
+                    Key = "payment:" + Json.Long(c, "order_id"), Kind = "payment", OrderId = Json.Long(c, "order_id"),
+                    Code = Json.Str(c, "order_code"), Customer = Json.Str(c, "customer"), Amount = Json.Str(c, "amount"),
+                    Count = Json.Long(c, "count"), Modes = Json.Str(c, "modes"), AddedBy = Json.Str(c, "added_by"),
+                    Manual = Json.Bool(c, "manual"), WaitingMinutes = Json.Long(c, "waiting_minutes"), Link = Json.Str(c, "link")
+                });
 
             var keys = new HashSet<string>();
             var now = DateTime.UtcNow;
