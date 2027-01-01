@@ -396,3 +396,68 @@ def job_quantity(o: SalesOrder):
     if not any(it.part_order_id for it in (o.items or [])):
         return o.quantity
     return sum((it.quantity or 0) for it in work_items(o)) or o.quantity
+
+
+# ----------------------------------------------------------------------------- v2.113: client wants a change
+# (Boss, 1 Jan 2027) The client approved a design, it went on to sales review / plate, then the client asks for a
+# change. The order's designer or the Designer In-charge sends THAT product back to design; the client approves the
+# new proof again. Other products of the order carry on (the changed product goes back as its own part).
+
+CHANGE_PLATE_STATUSES = ("final_copy_needed", "final_copy_review", "ready_to_send")
+
+
+def can_client_change(user: User, o: SalesOrder) -> bool:
+    who = o.designer_id == user.id or base.is_design_incharge(user) or base.is_admin(user)
+    at = o.stage == "sales_review" or (o.stage == "plate" and o.stage_status in CHANGE_PLATE_STATUSES
+                                       and o.plate_status != "sent")
+    return who and at
+
+
+def client_change(db: Session, user: User, o: SalesOrder, item_id: int, reason: str, *, ip: str | None) -> SalesOrder:
+    from app.services import order_design as design
+    from app.services.order_stage_jump import move_back
+
+    if not can_client_change(user, o):
+        raise ForbiddenError("Only the order's designer or the Designer In-charge can do this, at Sales review or at "
+                             "Plate before the plate is sent.")
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise ServiceError("Write what the client wants changed.", field="reason")
+    its = work_items(o)
+    it = next((x for x in its if x.id == item_id), None)
+    if it is None:
+        raise ServiceError("Choose the product.", field="item_id")
+    if o.plate_pair_id or o.print_group_id:
+        raise ServiceError("This job is paired / grouped on the Plates board. Unpair or ungroup it first.")
+    label = design.item_label(it)
+    if len(its) > 1:  # only this product goes back — as its own part
+        target = _make_part(db, o, [it], stage=("designing", "revision_required"))
+        target.no_plate = o.no_plate
+        db.flush()
+        titem = target.items[0]
+        base._event(db, o, user, "order.client_change", remarks=reason, ip=ip,
+                    details={"product": label, "part": target.order_code})
+        base._event(db, target, user, "order.client_change", remarks=reason, ip=ip, frm=(o.stage, o.stage_status),
+                    details={"product": label, "from": o.order_code})
+    else:
+        move_back(db, user, o, "designing", designer_id=None,
+                  remarks=f"Client wants a change ({label}): {reason}".ljust(12, "."), ip=ip)
+        target, titem = o, it
+        base._event(db, o, user, "order.client_change", remarks=reason, ip=ip, details={"product": label})
+    d = titem.design
+    if d is not None:
+        d.status = "changes"
+        d.approved_version_id = None
+        d.approved_at = None
+    target.approved_version_id = None
+    target.design_approved_at = None
+    target.stage, target.stage_status = "designing", "revision_required"
+    db.flush()
+    design._refresh(target)
+    to = {target.salesperson_id, target.plate_designer_id, target.designer_id} - {None, user.id}
+    if to:
+        base._notify(db, list(to), type="order.design",
+                     title=f"Client wants a change — {target.order_code} ({label}) back to design",
+                     body=f"{target.customer_name}: {reason}. The client approves the new proof again.",
+                     order=target, actor=user)
+    return target

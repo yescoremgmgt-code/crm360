@@ -7,6 +7,7 @@ import { useEffect, useMemo, useState } from "react";
 import { CategoryBars, ChartCard, SERIES, TrendLines } from "@/components/Charts";
 import { Alert, Badge, Card, cx, Field, PageHeader, Spinner } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
+import { formatDateTime } from "@/lib/format";
 import {
   cplText, dayLabel, isoDay, leadReportsService, n, rupees, STATUS_TONE,
   type FundPair, type LeadConfig, type LeadHistory,
@@ -159,6 +160,7 @@ export function LeadReportsHome({ base }: { base: "/admin/lead-reports" | "/empl
             <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs text-slate-500">
               <th className="px-3 py-2 font-medium">Period (24 hours)</th>
               <th className="px-3 py-2 font-medium">Status</th>
+              <th className="px-3 py-2 font-medium">Submitted</th>
               <th className="px-3 py-2 text-right font-medium">Leads</th>
               <th className="px-3 py-2 text-right font-medium">Spent</th>
               <th className="px-3 py-2 text-right font-medium">CPL</th>
@@ -174,6 +176,13 @@ export function LeadReportsHome({ base }: { base: "/admin/lead-reports" | "/empl
                   <Link href={`${base}/${d.report_date}`} className="whitespace-nowrap font-medium text-navy-700 hover:underline">{d.period_label}</Link>
                 </td>
                 <td className="px-3 py-2"><Badge tone={STATUS_TONE[d.status]}>{d.status_label}</Badge></td>
+                {/* v2.112.1: who submitted it and when */}
+                <td className="whitespace-nowrap px-3 py-2 text-xs text-slate-600">
+                  {d.submitted_at ? <>{d.submitted_by} · {formatDateTime(d.submitted_at)}
+                    {d.late_minutes ? <span className="block text-red-700">late by {d.late_minutes >= 60 ? `${Math.floor(d.late_minutes / 60)}h ${d.late_minutes % 60}m` : `${d.late_minutes}m`}</span> : null}
+                    {d.updated_at && <span className="block text-slate-400">changed {formatDateTime(d.updated_at)}{d.updated_by ? ` by ${d.updated_by}` : ""}</span>}
+                  </> : "—"}
+                </td>
                 <td className="px-3 py-2 text-right tabular-nums">{d.leads ?? "—"}</td>
                 <td className="px-3 py-2 text-right tabular-nums">{d.spend === null ? "—" : rupees(d.spend)}</td>
                 <td className={cx("px-3 py-2 text-right tabular-nums", d.zero_lead_spend && "text-red-700")} title={d.zero_lead_spend ? "Money spent on a row with no leads" : undefined}>

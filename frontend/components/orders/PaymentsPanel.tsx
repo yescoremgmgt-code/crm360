@@ -24,6 +24,10 @@ export function PaymentsPanel({ order, onChanged }: { order: Order; onChanged?: 
   const [error, setError] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [noProof, setNoProof] = useState(false); // v2.27
+  const [waive, setWaive] = useState(false); // v2.113
+  const [waiveWhy, setWaiveWhy] = useState("");
+  const [waiveBusy, setWaiveBusy] = useState(false);
+  const [waiveErr, setWaiveErr] = useState<string | null>(null);
 
   const load = useCallback(() => {
     ordersService.payments(order.id).then(setS).catch((e) => setError(errorMessage(e)));
@@ -56,6 +60,37 @@ export function PaymentsPanel({ order, onChanged }: { order: Order; onChanged?: 
           )}
         </div>
       </div>
+      {/* v2.113: go ahead without a 2nd payment proof — the Boss / Lallan Sir */}
+      {s.second_waived && (
+        <div className="border-b border-emerald-200 bg-emerald-50 px-5 py-2 text-sm text-emerald-900">
+          Allowed to go ahead without a 2nd payment proof{s.second_waived.by ? ` by ${s.second_waived.by}` : ""}
+          {s.second_waived.at ? ` (${formatDateTime(s.second_waived.at)})` : ""}{s.second_waived.reason ? ` — ${s.second_waived.reason}` : ""}.
+        </div>
+      )}
+      {s.can_waive_second && ["sales_review", "plate"].includes(order.stage) && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-5 py-2 text-sm text-amber-900">
+          <span>No 2nd payment proof. If the client already paid 50% (e.g. with the advance), you can let it go to the plate vendor / printer.</span>
+          <Button variant="secondary" onClick={() => { setWaive(true); setWaiveErr(null); }}>Allow without 2nd payment</Button>
+        </div>
+      )}
+      <Modal open={waive} onClose={() => setWaive(false)} title={`Allow without 2nd payment — ${order.order_code}`}
+        footer={<>
+          <Button variant="ghost" onClick={() => setWaive(false)}>Cancel</Button>
+          <Button loading={waiveBusy} disabled={waiveWhy.trim().length < 3} onClick={async () => {
+            setWaiveBusy(true);
+            setWaiveErr(null);
+            try { setS(await ordersService.waiveSecond(order.id, waiveWhy.trim())); setWaive(false); setWaiveWhy(""); onChanged?.(); }
+            catch (e) { setWaiveErr(errorMessage(e)); }
+            finally { setWaiveBusy(false); }
+          }}>Allow</Button>
+        </>}>
+        <div className="space-y-3">
+          <p className="text-sm text-slate-700">The order can then be approved for plate and e-mailed to the plate vendor / printer without a 2nd payment proof. The final payment is still needed before dispatch.</p>
+          <TextAreaField label="Why? *" name="waive-why" value={waiveWhy} rows={2} maxLength={500} onChange={(e) => setWaiveWhy(e.target.value)}
+            placeholder="e.g. Client paid 50% with the advance" />
+          {waiveErr && <Alert>{waiveErr}</Alert>}
+        </div>
+      </Modal>
       {s.items.some((p) => p.no_proof && !p.file_id && p.status !== "rejected") && (
         <div className="border-b border-amber-200 bg-amber-50 px-5 py-2 text-sm text-amber-900">
           <TriangleAlert className="mr-1 inline h-4 w-4" aria-hidden />
@@ -176,7 +211,7 @@ function PaymentRow({ p, canVerify, onDone }: { p: Payment; canVerify: boolean; 
             {p.bank_status === "no_reference" && <Badge tone="red">No reference no. — can&apos;t check with bank</Badge>}
           </div>
           <div className="mt-0.5 text-xs text-slate-500">
-            {p.mode_label} · paid {formatDate(p.paid_on)}{p.reference ? ` · ref ${p.reference}` : ""} · added by {p.added_by}, {formatDateTime(p.added_at)}
+            {p.mode_label} · paid {formatDate(p.paid_on)}{p.reference ? ` · ref ${p.reference}` : ""}{p.approved_by ? ` · approved by ${p.approved_by}` : ""} · added by {p.added_by}, {formatDateTime(p.added_at)}
           </div>
           {p.note && <div className="mt-0.5 text-xs text-slate-600">{p.note}</div>}
           {p.no_proof && !p.file_id && <div className="mt-0.5 text-xs font-medium text-red-700">Passed without proof by {p.verified_by}: {p.no_proof_reason}</div>}
@@ -302,7 +337,10 @@ function EditPayment({ p, onClose, onSaved }: { p: Payment; onClose: () => void;
   );
 }
 
-type PayValue = { file: File | null; amount: string; mode: string; paid_on: string; reference: string; read?: ProofRead | null };
+type PayValue = { file: File | null; amount: string; mode: string; paid_on: string; reference: string; read?: ProofRead | null;
+  approved_by?: string }; // v2.113
+/** v2.113 (Boss, 1 Jan 2027): who approved the payment — chosen on every payment screenshot. */
+export const APPROVERS = ["Box", "Satish Sir", "Himanshu Sir", "Lallan Sir"];
 
 export function PaymentFields({ value, onChange, fileOptional = false }: {
   value: PayValue;
@@ -384,7 +422,7 @@ export const emptyPayment = (): PayValue => ({ file: null, amount: "", mode: "up
 export type PayRow = PayValue & { key: string; url: string | null; error?: string | null; reading?: boolean };
 const MAX_AT_ONCE = 10;
 
-export const rowsReady = (rows: PayRow[]) => rows.length > 0 && rows.every((r) => !r.reading && payReady(r));
+export const rowsReady = (rows: PayRow[]) => rows.length > 0 && rows.every((r) => !r.reading && payReady(r) && !!r.approved_by);
 export const rowsTotal = (rows: PayRow[]) => rows.reduce((a, r) => a + (Number(r.amount) || 0), 0);
 
 /** Save every row as its own payment, one after another. Returns the rows that failed (with the reason) and the
@@ -397,7 +435,7 @@ export async function saveRows(orderId: number, rows: PayRow[], extra: { note?: 
     try {
       summary = await ordersService.addPayment(orderId, {
         file: r.file!, amount: r.amount, mode: r.mode, paid_on: r.paid_on, reference: r.reference.trim() || undefined,
-        note: extra.note, checkpoint: extra.checkpoint,
+        note: extra.note, checkpoint: extra.checkpoint, approved_by: r.approved_by,
       });
     } catch (e) {
       failed.push({ ...r, error: errorMessage(e) });
@@ -413,6 +451,7 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
 }) {
   const [drag, setDrag] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const [approver, setApprover] = useState(""); // v2.113: one choice for all the screenshots added together
 
   async function add(files: File[]) {
     setNote(null);
@@ -425,7 +464,7 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
     if (!fresh.length) return;
     const base = rows[rows.length - 1];
     const made: PayRow[] = fresh.map((f) => ({
-      ...emptyPayment(), mode: base?.mode ?? "upi", file: f, key: `${Date.now()}-${Math.random()}`,
+      ...emptyPayment(), mode: base?.mode ?? "upi", approved_by: approver || base?.approved_by || "", file: f, key: `${Date.now()}-${Math.random()}`,
       url: f.type.startsWith("image/") ? URL.createObjectURL(f) : null, reading: true,
     }));
     onChange((rs) => [...rs, ...made]);
@@ -485,6 +524,13 @@ export function MultiPaymentFields({ rows, onChange, idPrefix = "mp" }: {
         </div>
       </div>
       {note && <p className="mt-1.5 text-xs text-amber-700">{note}</p>}
+      {/* v2.113 */}
+      <div className="mt-3">
+        <SelectField label="Approved by *" name={`${idPrefix}-approved-by`} value={approver || rows[0]?.approved_by || ""}
+          onChange={(v) => { setApprover(v); onChange((rs) => rs.map((x) => ({ ...x, approved_by: v }))); }}
+          options={[{ value: "", label: "Choose…" }, ...APPROVERS.map((a) => ({ value: a, label: a }))]} />
+        {rows.length > 0 && !rows.every((r) => r.approved_by) && <p className="mt-1 text-xs text-amber-700">Choose who approved this payment.</p>}
+      </div>
       <div className="mt-3 space-y-3">
         {rows.map((r, i) => {
           const needsRef = !["cash", "other"].includes(r.mode);

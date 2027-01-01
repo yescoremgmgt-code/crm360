@@ -93,6 +93,10 @@ export interface LeadDay extends Totals {
   submitted_by: string | null;
   submitted_at: string | null;
   zero_lead_spend: boolean;
+  due_at?: string | null; // v2.112.1
+  late_minutes?: number | null;
+  updated_by?: string | null;
+  updated_at?: string | null;
 }
 
 export interface LeadHistory {

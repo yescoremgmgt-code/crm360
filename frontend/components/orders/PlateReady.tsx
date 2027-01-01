@@ -167,6 +167,18 @@ export function PlateReady({ base }: { base: "/admin" | "/employee" }) {
                       </div>
                       <ul className="mt-0.5 text-xs text-slate-600">{j.products.map((p, i) => <li key={i}>{p}</li>)}</ul>
                       {j.pair_id && <p className="mt-0.5 text-[11px] font-semibold text-indigo-700">One plate with {jobs?.find((x) => x.id === j.pair_id)?.order_code ?? "its linked order"} — one CDR is enough for both</p>}
+                      {j.second_ok === false && (
+                        <p className="mt-0.5 text-[11px] font-semibold text-amber-700">
+                          No 2nd payment proof — can&apos;t be sent yet.{" "}
+                          {j.can_waive_second ? (
+                            <button type="button" className="underline" onClick={async () => {
+                              const why = window.prompt(`Allow ${j.order_code} without a 2nd payment proof? Why (e.g. client paid 50% with the advance):`);
+                              if (!why || why.trim().length < 3) return;
+                              try { await ordersService.waiveSecond(j.id, why.trim()); load(); } catch (e) { setErr(errorMessage(e)); }
+                            }}>Allow without 2nd payment</button>
+                          ) : "Ask the Boss or Lallan Sir to allow it."}
+                        </p>
+                      )}
                       {j.group_id && <p className="mt-0.5 text-[11px] font-semibold text-teal-700">One print job with {jobs?.filter((x) => x.group_id === j.group_id && x.id !== j.id).map((x) => x.order_code).join(", ") || "its group"} — one file set is enough for the group</p>}
                     </div>
                     {on && (

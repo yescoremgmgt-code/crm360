@@ -132,6 +132,7 @@ export interface PartsInfo {
 
 export interface OrderPermissions {
   send_to_review?: boolean; // v2.108
+  client_change?: boolean; // v2.113
   log_call: boolean;
   design_update: boolean;
   send_version: boolean;
@@ -412,7 +413,8 @@ export interface OrderEvent {
 /** v2.76: a job in "Ready to send plate". */
 export type PlateReadyJob = { id: number; order_code: string; customer_name: string; customer_company: string | null;
   products: string[]; approved_at: string | null; pair_id?: number | null; plate_designer_id?: number | null;
-  group_id?: number | null; no_plate?: boolean }; // v2.109
+  group_id?: number | null; no_plate?: boolean; // v2.109
+  second_ok?: boolean; can_waive_second?: boolean }; // v2.113
 
 export interface OrderFile {
   id: number;
@@ -693,7 +695,7 @@ export const ordersService = {
     form.append("file", file);
     return apiUpload<ProofRead>("/payments/read-proof", form);
   },
-  addPayment: (id: number, p: { file: File; amount: string; mode: string; paid_on: string; reference?: string; note?: string; checkpoint?: string }) => {
+  addPayment: (id: number, p: { file: File; amount: string; mode: string; paid_on: string; reference?: string; note?: string; checkpoint?: string; approved_by?: string }) => {
     const form = new FormData();
     form.append("file", p.file);
     form.append("amount", p.amount);
@@ -702,8 +704,14 @@ export const ordersService = {
     if (p.reference) form.append("reference", p.reference);
     if (p.note) form.append("note", p.note);
     if (p.checkpoint) form.append("checkpoint", p.checkpoint); // v2.43: the Boss chooses advance / 2nd / final
+    if (p.approved_by) form.append("approved_by", p.approved_by); // v2.113
     return apiUpload<PaymentSummary>(`/orders/${id}/payments`, form);
   },
+  waiveSecond: (id: number, reason: string) => // v2.113: Boss / Lallan Sir — go ahead without a 2nd payment proof
+    api<PaymentSummary>(`/orders/${id}/payments/waive-second`, { method: "POST", body: { reason } }),
+  clientChange: (id: number, itemId: number, reason: string) => // v2.113: client wants a change after approving
+    api<Order>(`/orders/${id}/design/client-change`, { method: "POST", body: { item_id: itemId, reason } }),
+
   /** v2.14: fix an unchecked payment, or (Boss / Accounts) correct a checked one with a reason. */
   editPayment: (paymentId: number, p: { file?: File | null; amount: string; mode: string; paid_on: string; reference?: string; note?: string; reason?: string }) => {
     const form = new FormData();
@@ -923,6 +931,7 @@ export interface Payment {
   file_id: number | null;
   file_name: string | null;
   file_type: string | null;
+  approved_by?: string | null; // v2.113
   added_by: string;
   added_at: string;
   verified_by: string | null;
@@ -985,6 +994,10 @@ export interface PaymentSummary {
   can_choose_checkpoint?: boolean; // v2.43: the Boss
   stages?: PaymentStageGroup[]; // v2.34
   missing?: string[]; // v2.34.2: e.g. ["advance"] — deleted after the order moved on
+  // v2.113: go ahead without a 2nd payment proof (Boss / Lallan Sir)
+  second_waived?: { at: string; reason: string | null; by: string | null } | null;
+  second_ok?: boolean;
+  can_waive_second?: boolean;
   items: Payment[];
 }
 

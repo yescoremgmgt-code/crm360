@@ -61,6 +61,37 @@ def is_verifier(user: User) -> bool:
     return base.is_admin(user) or base.has_role(user, "accounts") or base.has_role(user, "management")
 
 
+# v2.113 (Boss, 1 Jan 2027): who approved a payment — chosen on every payment screenshot
+APPROVERS = ["Box", "Satish Sir", "Himanshu Sir", "Lallan Sir"]
+
+
+def can_waive_second(user: User) -> bool:
+    """The Boss and Lallan Sir (plate role, not a designer)."""
+    from app.services.plate_records import can_view
+
+    return can_view(user)
+
+
+def waive_second(db: Session, user: User, o: SalesOrder, reason: str, *, ip: str | None) -> SalesOrder:
+    """v2.113: send to the plate vendor / printer without a 2nd payment proof (e.g. the client paid 50% at once)."""
+    r = _root(o)
+    if not can_waive_second(user):
+        raise ForbiddenError("Only the Boss or Lallan Sir can allow this.")
+    reason = (reason or "").strip()
+    if len(reason) < 3:
+        raise ServiceError("Write why (e.g. the client paid 50% with the advance).", field="reason")
+    if r.second_waived_at is not None:
+        raise ServiceError("Already allowed.")
+    r.second_waived_at, r.second_waived_by_id, r.second_waived_reason = utcnow(), user.id, reason[:500]
+    base._event(db, r, user, "order.second_payment_waived", remarks=reason, ip=ip)
+    to = {u.id for u in base.people_with_role(db, "designer_incharge")} | ({r.plate_designer_id} - {None})
+    to.discard(user.id)
+    if to:
+        base._notify(db, list(to), type="order.plate", title=f"{r.order_code}: can be sent without a 2nd payment",
+                     body=f"Allowed by {user.full_name}: {reason}", order=r, actor=user)
+    return r
+
+
 def _root(o: SalesOrder) -> SalesOrder:
     from app.services.order_parts import root
 
@@ -178,7 +209,7 @@ def summary(db: Session, o: SalesOrder, user: User | None = None, rows: list[Ord
     if o.stage != "cancelled" and not o.pay_later and getattr(o, "order_type", "printing") != "digital":
         if o.stage in ADVANCE_STAGES and not cps["advance"]["attached"]:
             needed = "advance"
-        elif o.stage == "sales_review" and not cps["second"]["attached"]:
+        elif o.stage == "sales_review" and not cps["second"]["attached"] and o.second_waived_at is None:
             needed = "second"
         elif o.stage == "packaging" and o.packaging_status == "completed" and not cps["final"]["attached"]:
             needed = "final"
@@ -190,6 +221,15 @@ def summary(db: Session, o: SalesOrder, user: User | None = None, rows: list[Ord
         "can_add": bool(user and can_add(user, o)), "can_verify": bool(user and is_verifier(user)),
         "can_add_no_proof": bool(user and can_add_no_proof(db, user, o)),  # v2.27
         "pay_later": bool(o.pay_later),  # v2.37
+        # v2.113: sending without a 2nd payment proof, allowed by the Boss / Lallan Sir
+        "second_waived": ({"at": o.second_waived_at, "reason": o.second_waived_reason,
+                           "by": (db.get(User, o.second_waived_by_id).full_name if o.second_waived_by_id else None)}
+                          if o.second_waived_at else None),
+        "second_ok": bool(o.pay_later or o.second_waived_at or satisfied(rows, o, "second", verified_only=False)),
+        "can_waive_second": bool(user and can_waive_second(user) and not o.pay_later and o.second_waived_at is None
+                                 and o.stage not in ("completed", "cancelled")
+                                 and not satisfied(rows, o, "second", verified_only=False)),
+        "approvers": APPROVERS,
         "can_choose_checkpoint": bool(user and base.has_role(user, "management")),  # v2.43 / v2.45.1
         "stages": stage_groups(rows),  # v2.34
         "items": [payment_out(p) | {"can_edit": bool(user and can_edit(user, o, p)),
@@ -205,6 +245,7 @@ def payment_out(p: OrderPayment) -> dict:
         "id": p.id, "checkpoint": p.checkpoint, "checkpoint_label": CHECKPOINTS[p.checkpoint], "amount": p.amount,
         "mode": p.mode, "mode_label": MODES.get(p.mode, p.mode), "paid_on": p.paid_on, "reference": p.reference,
         "note": p.note, "status": p.status, "file_id": p.file_id,
+        "approved_by": p.approved_by,  # v2.113
         "file_name": p.file.original_filename if p.file else None,
         "file_type": p.file.content_type if p.file else None,
         "added_by": p.added_by.full_name if p.added_by else "From old sale order", "added_at": p.added_at,
@@ -250,15 +291,18 @@ def require_verified_advance(db: Session, o: SalesOrder) -> None:
 
 def require_attached_second(db: Session, o: SalesOrder) -> None:
     o = _root(o)  # v2.108: a part uses its main order's payments
-    if o.pay_later:  # v2.37: credit order — paid later
+    if o.pay_later or o.second_waived_at is not None:  # v2.37 credit order; v2.113 allowed by Boss / Lallan Sir
         return
     if not satisfied(payments(db, o), o, "second", verified_only=False):
-        raise ServiceError("Attach the 2nd payment proof before approving for plate (Payments section).")
+        raise ServiceError("Attach the 2nd payment proof before approving for plate (Payments section), "
+                           "or ask the Boss / Lallan Sir to allow it without one.")
 
 
 def require_verified_second(db: Session, o: SalesOrder) -> None:
     o = _root(o)  # v2.108: a part uses its main order's payments
     if o.pay_later:  # v2.37: credit order — paid later
+        return
+    if o.second_waived_at is not None:  # v2.113: the Boss / Lallan Sir allowed it (client paid 50% at once)
         return
     if not satisfied(payments(db, o), o, "second", verified_only=False):  # v2.58: attached is enough
         raise ServiceError("No 2nd payment proof on this order yet.")
@@ -296,8 +340,10 @@ def after_packaging_completed(db: Session, user: User, o: SalesOrder) -> None:
 
 async def add(db: Session, user: User, o: SalesOrder, upload: UploadFile | None, *, amount: Decimal, mode: str,
               paid_on: date, reference: str | None, note: str | None, ip: str | None,
-              checkpoint: str | None = None) -> OrderPayment:
+              checkpoint: str | None = None, approved_by: str | None = None) -> OrderPayment:
     o = _root(o)  # v2.108: a part uses its main order's payments
+    if approved_by not in APPROVERS:  # v2.113
+        raise ServiceError("Choose who approved this payment.", field="approved_by")
     if not can_add(user, o):
         raise ForbiddenError("Only the order's salesperson, management or the Boss can add payments.")
     if upload is None:
@@ -357,7 +403,7 @@ async def add(db: Session, user: User, o: SalesOrder, upload: UploadFile | None,
     cp = pick_checkpoint(user, rows, o, checkpoint)
     p = OrderPayment(order_id=o.id, checkpoint=cp, amount=amount, mode=mode, paid_on=paid_on,
                      reference=reference[:80] or None, note=(note or "").strip()[:1000] or None,
-                     file_id=f.id, status="pending", added_by_id=user.id, added_at=utcnow(),
+                     file_id=f.id, status="pending", added_by_id=user.id, added_at=utcnow(), approved_by=approved_by,
                      no_proof=without_ref, no_proof_reason=NO_REF_REASON if without_ref else None,
                      proof_read_status=read.get("status"), proof_read_ref=read.get("reference"))
     db.add(p)

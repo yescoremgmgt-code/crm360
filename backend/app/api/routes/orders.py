@@ -655,12 +655,13 @@ async def add_payment(
     mode: str = Form(..., max_length=12), paid_on: date = Form(...),
     reference: str | None = Form(default=None, max_length=80), note: str | None = Form(default=None, max_length=1000),
     checkpoint: str | None = Form(default=None, max_length=10),  # v2.43: the Boss chooses advance / 2nd / final
+    approved_by: str | None = Form(default=None, max_length=40),  # v2.113: who approved the payment
 ) -> dict:
     from app.services import order_payments as pay
 
     o = svc.get_order(db, user, order_id)
     await pay.add(db, user, o, file, amount=amount, mode=mode, paid_on=paid_on, reference=reference, note=note,
-                  ip=client_ip(request), checkpoint=checkpoint or None)
+                  ip=client_ip(request), checkpoint=checkpoint or None, approved_by=approved_by)
     db.commit()
     return jsonable_encoder(pay.summary(db, o, user))
 
@@ -703,6 +704,21 @@ def add_payment_no_proof(order_id: int, payload: NoProofIn, request: Request, us
     pay.add_without_proof(db, user, o, amount=payload.amount, mode=payload.mode, paid_on=payload.paid_on,
                           reference=payload.reference, reason=payload.reason, ip=client_ip(request),
                           checkpoint=payload.checkpoint or None)
+    db.commit()
+    return jsonable_encoder(pay.summary(db, o, user))
+
+
+class WaiveSecondIn(BaseModel):  # v2.113
+    reason: str = Field(min_length=3, max_length=500)
+
+
+@router.post("/orders/{order_id}/payments/waive-second")
+def waive_second_payment(order_id: int, payload: WaiveSecondIn, request: Request, user: CurrentUser, db: DbDep) -> dict:
+    """v2.113: the Boss / Lallan Sir allow sending to the plate vendor / printer without a 2nd payment proof."""
+    from app.services import order_payments as pay
+
+    o = svc.get_order(db, user, order_id)
+    pay.waive_second(db, user, o, payload.reason, ip=client_ip(request))
     db.commit()
     return jsonable_encoder(pay.summary(db, o, user))
 
@@ -962,6 +978,22 @@ def sales_return(order_id: int, payload: ReasonIn, request: Request, user: Curre
     return _out(db, user, o)
 
 
+class ClientChangeIn(BaseModel):  # v2.113
+    item_id: int
+    reason: str = Field(min_length=3, max_length=1000)
+
+
+@router.post("/orders/{order_id}/design/client-change", response_model=OrderOut)
+def client_change(order_id: int, payload: ClientChangeIn, request: Request, user: CurrentUser, db: DbDep):
+    """v2.113: the client asks for a change after approving — that product goes back to design (approval again)."""
+    from app.services import order_parts
+
+    o = svc.get_order(db, user, order_id)
+    t = order_parts.client_change(db, user, o, payload.item_id, payload.reason, ip=client_ip(request))
+    db.commit()
+    return _out(db, user, t)
+
+
 class SendToReviewIn(BaseModel):  # v2.108
     item_ids: list[int] = Field(min_length=1, max_length=50)
 
@@ -1199,7 +1231,10 @@ def plate_ready(user: CurrentUser, db: DbDep, direct: bool = False) -> list[dict
     """v2.76: the Designer In-charge's "Ready to send plate" list. v2.109: ?direct=1 — no-plate jobs for the printer."""
     from app.services import plate_send
 
-    return [plate_send.ready_out(o) for o in plate_send.ready_orders(db, user, direct=direct)]
+    from app.services.order_payments import can_waive_second
+
+    waive = can_waive_second(user)  # v2.113
+    return [plate_send.ready_out(o) | {"can_waive_second": waive} for o in plate_send.ready_orders(db, user, direct=direct)]
 
 
 class NoPlateIn(BaseModel):  # v2.109

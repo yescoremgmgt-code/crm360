@@ -62,6 +62,10 @@ class SalesOrder(Base):
     # v2.108 (Boss, 31 Dec 2026): product-wise work — a PART of a main order (its approved products went on ahead)
     parent_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="RESTRICT"))
     part_no: Mapped[int | None] = mapped_column(SmallInteger)
+    # v2.113: the Boss / Lallan Sir allowed sending without a 2nd payment proof (client paid 50% at once)
+    second_waived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    second_waived_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    second_waived_reason: Mapped[str | None] = mapped_column(String(500))
     # v2.109: printed without a plate (straight to the printer), and print groups (one job for several orders)
     no_plate: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     print_group_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="SET NULL"))
@@ -486,6 +490,7 @@ class OrderPayment(Base):
 
     __tablename__ = "order_payments"
 
+    approved_by: Mapped[str | None] = mapped_column(String(40))  # v2.113: Box / Satish Sir / Himanshu Sir / Lallan Sir
     id: Mapped[int] = pk()
     order_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("sales_orders.id", ondelete="CASCADE"), nullable=False)
     checkpoint: Mapped[str] = mapped_column(String(10), nullable=False)

@@ -454,7 +454,7 @@ def history(db: Session, user: User, start: date, end: date) -> dict:
         raise ServiceError("Choose a period of about a year or less.")
     reps = {r.report_date: r for r in db.scalars(
         select(LeadReport).where(LeadReport.report_date >= start, LeadReport.report_date <= end)
-        .options(selectinload(LeadReport.rows), selectinload(LeadReport.submitted_by))
+        .options(selectinload(LeadReport.rows), selectinload(LeadReport.submitted_by), selectinload(LeadReport.updated_by))
     )}
     days = []
     d = end
@@ -470,6 +470,11 @@ def history(db: Session, user: User, start: date, end: date) -> dict:
             "period_label": period_label(db, d),
             "platforms": {k: {"leads": plat[k]["leads"], "spend": plat[k]["spend"], "cpl": plat[k]["cpl"]} for k in plat},
             "submitted_by": r.submitted_by.full_name if r else None, "submitted_at": r.submitted_at if r else None,
+            # v2.112.1: submission time vs the due time, and the last correction
+            "due_at": due_at(db, d),
+            "late_minutes": (max(0, int((r.submitted_at - due_at(db, d)).total_seconds() // 60)) if r else None),
+            "updated_by": r.updated_by.full_name if r and r.updated_by and r.updated_at != r.submitted_at else None,
+            "updated_at": r.updated_at if r and r.updated_at != r.submitted_at else None,
             "zero_lead_spend": bool(r and any(x.leads == 0 and Decimal(x.spend) > 0 for x in r.rows)),
         })
         if r:

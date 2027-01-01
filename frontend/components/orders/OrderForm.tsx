@@ -219,7 +219,7 @@ export function OrderForm({
       let saved: Order;
       if (mode === "create") {
         const hasProof = !credit && advance.length > 0;
-        if (hasProof && !rowsReady(advance)) throw new Error("Fill the amount, date and UTR / reference of every payment screenshot (Payment section), or remove it.");
+        if (hasProof && !rowsReady(advance)) throw new Error("Fill the amount, date, UTR / reference and Approved by of every payment screenshot (Payment section), or remove it.");
         if (submit && !taxMode) throw new Error(`Choose 'Inclusive of tax' or 'Exclusive of tax' in the ${digital ? "Services" : "Products"} section.`);
         if (submit && !hasProof && !digital && !credit) throw new Error("Attach the advance payment proof (Advance payment section) before submitting.");
         if (credit && creditReason.trim().length < 3) throw new Error("Write a short reason for the credit order (Payment section).");

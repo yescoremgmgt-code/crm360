@@ -60,6 +60,12 @@ def _office_hours(dt: datetime) -> bool:
 
 # ----------------------------------------------------------------------------- v2.28: designs per product
 
+def _client_change_ok(user: User, o: SalesOrder) -> bool:
+    from app.services.order_parts import can_client_change
+
+    return can_client_change(user, o)
+
+
 def items_of(o: SalesOrder) -> list[OrderItem]:
     # v2.108: a main order's products that already went on as a part are no longer worked on here
     return sorted([it for it in (o.items or []) if it.part_order_id is None], key=lambda it: it.position)
@@ -206,6 +212,8 @@ def design_permissions(user: User, o: SalesOrder) -> dict[str, bool]:
         "decide_permission": base.has_role(user, "design_escalation"),
         "sales_review": (o.salesperson_id == user.id or base.is_admin(user)) and o.stage == "sales_review",
         "change_designer": base.manages_designers(user) and o.stage in ("design", "designing"),  # v2.52 + in-charge
+        # v2.113: the client asks for a change after approving — that product goes back to design
+        "client_change": _client_change_ok(user, o),
         # v2.108: send the approved products on to sales review (product-wise work)
         "send_to_review": (designer or base.is_design_incharge(user)) and in_design
         and _any(o, lambda d: d is not None and d.status == "approved"),

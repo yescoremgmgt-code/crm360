@@ -61,10 +61,24 @@ def _spec(o: SalesOrder) -> list[str]:
     return out
 
 
+def _second_ok(o: SalesOrder) -> bool:
+    from sqlalchemy.orm import object_session
+
+    from app.services import order_payments as pay
+    from app.services.errors import ServiceError as _SE
+
+    try:
+        pay.require_verified_second(object_session(o), o)
+        return True
+    except _SE:
+        return False
+
+
 def ready_out(o: SalesOrder) -> dict:
     return {"id": o.id, "order_code": o.order_code, "customer_name": o.customer_name,
             "customer_company": o.customer_company, "products": _spec(o), "pair_id": o.plate_pair_id,
             "group_id": o.print_group_id, "no_plate": bool(o.no_plate),  # v2.109
+            "second_ok": _second_ok(o),  # v2.113: 2nd payment proof attached, or allowed without
             "plate_designer_id": o.plate_designer_id or o.designer_id,
             "approved_at": o.updated_at.isoformat() if o.updated_at else None}
 

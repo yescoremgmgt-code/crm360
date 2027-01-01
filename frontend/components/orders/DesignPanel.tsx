@@ -48,8 +48,66 @@ export function DesignPanel({ order, meta, onOrder }: { order: Order; meta: Orde
         <DesignCard order={order} data={data} run={run} />
       )}
       {order.can.send_to_review && data && <SendToReviewCard order={order} data={data} run={run} />}
+      {order.can.client_change && data && <ClientChangeCard order={order} data={data} run={run} />}
       {order.can.sales_review && data && <SalesReviewCard order={order} data={data} run={run} />}
     </div>
+  );
+}
+
+/** v2.113: the client approved, then asks for a change — that product goes back to design (approval again). */
+function ClientChangeCard({ order, data, run }: { order: Order; data: DesignOverview; run: Run }) {
+  const items = (data.items ?? []).filter((it) => it.status === "approved");
+  const [pick, setPick] = useState<number | null>(null);
+  const [why, setWhy] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (!items.length) return null;
+  const several = (data.items ?? []).length > 1;
+  async function go() {
+    if (pick == null) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const t = await ordersService.clientChange(order.id, pick, why.trim());
+      if (t.id !== order.id) {
+        const base = window.location.pathname.startsWith("/admin") ? "/admin" : "/employee";
+        window.location.href = `${base}/orders/${t.id}`;
+        return;
+      }
+      setPick(null);
+      setWhy("");
+      await run(async () => t);
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <Card className="border-amber-200 p-5">
+      <h2 className="mb-1 text-base font-semibold text-slate-900">Client asked for a change?</h2>
+      <p className="mb-3 text-sm text-slate-600">
+        The client approved the design but now wants a change. Send that product back to design — you send a new proof and
+        the client approves it again.{several ? " The other products carry on; the changed product goes back as its own part." : ""}
+      </p>
+      <div className="flex flex-wrap gap-2">
+        {items.map((it) => (
+          <Button key={it.id} variant="secondary" onClick={() => { setPick(it.id); setErr(null); }}>Change: {it.label}</Button>
+        ))}
+      </div>
+      <Modal open={pick != null} onClose={() => setPick(null)} title={`Client wants a change — ${items.find((i) => i.id === pick)?.label ?? ""}`}
+        footer={<>
+          <Button variant="ghost" onClick={() => setPick(null)}>Cancel</Button>
+          <Button loading={busy} disabled={why.trim().length < 3} onClick={() => void go()}>Send back to design</Button>
+        </>}>
+        <div className="space-y-3">
+          <TextAreaField label="What does the client want changed? *" name="cc-why" value={why} rows={3} maxLength={1000}
+            onChange={(e) => setWhy(e.target.value)} placeholder="e.g. Change the phone number and make the logo bigger" />
+          <p className="text-xs text-slate-500">The salesperson and the plate designer are told. The old approved proof stays in the history.</p>
+          {err && <Alert>{err}</Alert>}
+        </div>
+      </Modal>
+    </Card>
   );
 }
 

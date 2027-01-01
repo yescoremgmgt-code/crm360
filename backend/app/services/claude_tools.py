@@ -321,8 +321,13 @@ def call(db: Session, boss: User, name: str, args: dict, *, base: str, ip: str |
             "totals": {"leads": h["totals"]["leads"], "spent_inr": money(h["totals"]["spend"]), "cpl_inr": money(h["totals"]["cpl"])},
             "by_platform": [{"platform": p["label"], "leads": p["leads"], "spent_inr": money(p["spend"]), "cpl_inr": money(p["cpl"])} for p in h["by_platform"]],
             "by_business": [{"business": b["label"], "leads": b["leads"], "spent_inr": money(b["spend"]), "cpl_inr": money(b["cpl"])} for b in h["by_business"]],
-            "days": [{"date": d["report_date"].isoformat(), "status": d["status_label"], "leads": d["leads"],
-                      "spent_inr": money(d["spend"]), "cpl_inr": money(d["cpl"])} for d in h["days"]],
+            "days": [{"date": d["report_date"].isoformat(), "period": d["period_label"], "status": d["status_label"],
+                      "leads": d["leads"], "spent_inr": money(d["spend"]), "cpl_inr": money(d["cpl"]),
+                      # v2.112.1: when it was submitted (India time) and by whom
+                      "due_at": _ist(d.get("due_at")), "submitted_by": d.get("submitted_by"),
+                      "submitted_at": _ist(d.get("submitted_at")), "late_by_minutes": d.get("late_minutes") or None,
+                      "last_changed_by": d.get("updated_by"), "last_changed_at": _ist(d.get("updated_at"))}
+                     for d in h["days"]],
             "missing_days": h["missing_days"], "late_days": h["late_days"],
             "link": f"{base}/admin/lead-reports",
         }
@@ -468,6 +473,15 @@ def _responsibilities(db: Session, boss: User, name: str, args: dict, *, base: s
     db.flush()
     return {"saved": saved, "link": link,
             "note": "Each person has been notified and must click 'I have read and understood' on their dashboard."}
+
+
+def _ist(t):
+    """A time in India time, e.g. '31 Dec 2026, 02:05 PM' (None stays None)."""
+    if t is None:
+        return None
+    from zoneinfo import ZoneInfo
+
+    return t.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%d %b %Y, %I:%M %p")
 
 
 def _job_product(o):
