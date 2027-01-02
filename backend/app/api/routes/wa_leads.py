@@ -8,7 +8,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 
 from app.api.deps import CurrentUser, DbDep, client_ip
 from app.core.config import get_settings
+from pydantic import BaseModel, Field
+
 from app.services import wa_leads as svc
+from app.services import wa_marking as wm
 
 router = APIRouter(tags=["wa-leads"])
 logger = logging.getLogger("coreteam360.wa_leads")
@@ -62,6 +65,35 @@ def reprocess(event_id: int, user: CurrentUser, db: DbDep, background: Backgroun
     if out.get("media_message_id"):
         background.add_task(svc.save_media, out["media_message_id"])
     return out
+
+
+class MarkIn(BaseModel):  # v2.118
+    lead_ids: list[int] = Field(min_length=1, max_length=500)
+    status: str = Field(pattern=r"^(doctor|printer|other)$")
+    note: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/wa-leads/mark")
+def mark(payload: MarkIn, user: CurrentUser, db: DbDep, background: BackgroundTasks) -> dict:
+    """Doctor / Printer / Other for one or many leads; the Meta calls go out right after (or wait for the keys)."""
+    queued = wm.mark(db, user, payload.lead_ids, payload.status, payload.note)
+    db.commit()
+    if queued:
+        background.add_task(wm.send_queued, queued)
+    return {"ok": True, "queued": len(queued)}
+
+
+@router.get("/wa-leads/meta-log")
+def meta_log(user: CurrentUser, db: DbDep, status: str | None = None, page: int = 1) -> dict:
+    return jsonable_encoder(wm.list_jobs(db, user, status=status, page=page))
+
+
+@router.post("/wa-leads/meta-log/{job_id}/retry")
+def meta_retry(job_id: int, user: CurrentUser, db: DbDep, background: BackgroundTasks) -> dict:
+    j = wm.retry(db, user, job_id)
+    db.commit()
+    background.add_task(wm.send_queued, [j.id])
+    return {"ok": True}
 
 
 @router.get("/wa-leads/messages/{message_id}/file")

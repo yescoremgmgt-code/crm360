@@ -6,6 +6,19 @@ export interface WaLead {
   first_message_at: string; last_message_at: string; message_count: number;
   first_number: string | null; first_number_label: string | null; last_number: string | null; first_text: string | null;
   ad_id: string | null; ad_headline: string | null; ad_source_url: string | null; has_click_id: boolean;
+  // v2.118
+  marked_by?: string | null; marked_at?: string | null; meta?: { action: string; status: string; status_label: string } | null;
+}
+export interface MetaJob {
+  id: number; lead_id: number; action: string; action_label: string; status: string; status_label: string; attempts: number;
+  last_error: string | null; response: unknown; fbtrace_id: string | null; event_id: string | null;
+  created_at: string; sent_at: string | null; next_try_at: string | null; requested_by: string | null;
+  lead_name: string | null; lead_phone: string | null;
+}
+export interface MetaReady { doctor: boolean; printer: boolean; missing: string[] }
+export interface MetaJobList {
+  items: MetaJob[]; total: number; page: number; page_size: number; counts: Record<string, number>;
+  statuses: Record<string, string>; ready: MetaReady; can_retry: boolean;
 }
 export interface WaMessage {
   id: number; uuid: string | null; number: string | null; number_label: string | null; customer_name: string | null;
@@ -16,12 +29,14 @@ export interface WaMessage {
 }
 export interface WaLeadDetail extends WaLead {
   referral: Record<string, unknown> | null; ctwa_clid: string | null; messages: WaMessage[];
+  history: { at: string; by: string | null; old: string | null; new: string | null; old_label: string | null; new_label: string | null; note: string | null }[];
+  meta_calls: MetaJob[]; can_mark: boolean; can_retry: boolean;
 }
 export interface WaLeadList {
   items: WaLead[]; total: number; page: number; page_size: number;
   counts: Record<string, number>; statuses: Record<string, string>;
   numbers: { number: string; label: string | null }[]; ads: { ad_id: string; headline: string | null; leads: number }[];
-  errors: number; can_manage: boolean; webhook_ready: boolean;
+  errors: number; can_manage: boolean; webhook_ready: boolean; can_mark: boolean; meta_ready: MetaReady;
 }
 export interface WaEvent {
   id: number; received_at: string; uuid: string | null; status: string; error: string | null; attempts: number;
@@ -45,5 +60,9 @@ export const waLeadsService = {
   list: (f: WaFilters) => api<WaLeadList>(`/wa-leads?${waQuery(f)}`),
   get: (id: number) => api<WaLeadDetail>(`/wa-leads/${id}`),
   events: (status: string, page: number) => api<WaEventList>(`/wa-leads/events?${waQuery({ status, page })}`),
+  mark: (leadIds: number[], status: "doctor" | "printer" | "other", note?: string) =>
+    api<{ ok: boolean; queued: number }>("/wa-leads/mark", { method: "POST", body: { lead_ids: leadIds, status, note: note || null } }),
+  metaLog: (status: string, page: number) => api<MetaJobList>(`/wa-leads/meta-log?${waQuery({ status, page })}`),
+  metaRetry: (id: number) => api<{ ok: boolean }>(`/wa-leads/meta-log/${id}/retry`, { method: "POST", body: {} }),
   reprocess: (id: number) => api<{ status: string; error?: string | null; lead_id?: number | null }>(`/wa-leads/events/${id}/reprocess`, { method: "POST", body: {} }),
 };

@@ -7,8 +7,16 @@ import { Alert, Badge, Button, Card, cx, Field, Modal, PageHeader, SelectField, 
 import { errorMessage } from "@/lib/api";
 import { formatDateTime, timeAgo } from "@/lib/format";
 import {
-  waLeadsService, waQuery, type WaEventList, type WaFilters, type WaLeadDetail, type WaLeadList, type WaMessage,
+  waLeadsService, waQuery, type MetaJob, type MetaJobList, type WaEventList, type WaFilters, type WaLeadDetail, type WaLeadList, type WaMessage,
 } from "@/services/waLeads";
+
+type Mark = "doctor" | "printer" | "other";
+const MARK_BTNS: { k: Mark; label: string; cls: string }[] = [
+  { k: "doctor", label: "Doctor", cls: "bg-sky-600 hover:bg-sky-700" },
+  { k: "printer", label: "Printer", cls: "bg-red-600 hover:bg-red-700" },
+  { k: "other", label: "Other", cls: "bg-slate-500 hover:bg-slate-600" },
+];
+const META_TONE: Record<string, "green" | "amber" | "red" | "slate"> = { sent: "green", queued: "amber", failed: "red", not_reportable: "slate", cancelled: "slate" };
 
 const STATUS_TONE: Record<string, "amber" | "blue" | "red" | "slate"> = { pending: "amber", doctor: "blue", printer: "red", other: "slate" };
 const fmtPhone = (p: string) => (p.startsWith("91") && p.length === 12 ? `+91 ${p.slice(2, 7)} ${p.slice(7)}` : `+${p}`);
@@ -16,7 +24,14 @@ const fmtPhone = (p: string) => (p.startsWith("91") && p.length === 12 ? `+91 ${
 /** v2.117 (Boss, 2 Jan 2027): WhatsApp Leads — every WhatsApp enquiry from MSG91 on one page. Phase 1: collect.
  * (Phase 2 adds Doctor / Printer / Other marking and the Meta reporting.) */
 export function WaLeads() {
-  const [tab, setTab] = useState<"leads" | "log">("leads");
+  const [tab, setTab] = useState<"leads" | "log" | "meta">("leads");
+  const [sel, setSel] = useState<number[]>([]); // v2.118: bulk marking
+  const [marking, setMarking] = useState(false);
+  async function doMark(ids: number[], st: Mark) {
+    if (!ids.length) return;
+    setMarking(true); setErr(null);
+    try { await waLeadsService.mark(ids, st); setSel([]); load(); } catch (e) { setErr(errorMessage(e)); } finally { setMarking(false); }
+  }
   const [f, setF] = useState<WaFilters>({ page: 1 });
   const [search, setSearch] = useState("");
   const [r, setR] = useState<WaLeadList | null>(null);
@@ -52,7 +67,7 @@ export function WaLeads() {
         ) : undefined} />
 
       <div className="mb-4 flex gap-1 border-b border-slate-200">
-        {([["leads", "Leads"], ["log", `Raw log${r?.errors ? ` (${r.errors} error${r.errors > 1 ? "s" : ""})` : ""}`]] as const).map(([k, label]) => (
+        {([["leads", "Leads"], ["meta", "Meta log"], ["log", `Raw log${r?.errors ? ` (${r.errors} error${r.errors > 1 ? "s" : ""})` : ""}`]] as const).map(([k, label]) => (
           <button key={k} type="button" onClick={() => setTab(k)}
             className={cx("-mb-px border-b-2 px-4 py-2 text-sm font-medium", tab === k ? "border-navy-700 text-navy-800" : "border-transparent text-slate-500 hover:text-slate-800")}>
             {label}
@@ -65,9 +80,15 @@ export function WaLeads() {
           Not connected yet: the MSG91 secret (MSG91_WEBHOOK_SECRET) isn&apos;t set on the server, so no enquiries can come in. See the setup steps.
         </Alert></div>
       )}
+      {r && tab === "leads" && r.can_mark && (!r.meta_ready.doctor || !r.meta_ready.printer) && (
+        <div className="mb-4"><Alert tone="navy">
+          Markings are saved now. Sending to Meta starts once these are added on the server: {r.meta_ready.missing.join(", ")}.
+          Everything marked before that is sent then.
+        </Alert></div>
+      )}
       {err && <div className="mb-3"><Alert>{err}</Alert></div>}
 
-      {tab === "log" ? <RawLog onChanged={load} /> : (
+      {tab === "log" ? <RawLog onChanged={load} /> : tab === "meta" ? <MetaLog /> : (
         <>
           {r && (
             <div className="mb-3 flex flex-wrap gap-1.5">
@@ -90,6 +111,16 @@ export function WaLeads() {
             <Field label="To" name="wa-to" type="date" value={f.date_to ?? ""} onChange={(e) => set("date_to", e.target.value)} />
           </Card>
 
+          {r?.can_mark && sel.length > 0 && (
+            <div className="sticky top-0 z-10 mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-navy-900 px-3 py-2 text-sm text-white shadow">
+              <b>{sel.length} selected</b> — mark as:
+              {MARK_BTNS.map((b) => (
+                <button key={b.k} type="button" disabled={marking} onClick={() => doMark(sel, b.k)}
+                  className={cx("rounded px-3 py-1 text-xs font-semibold text-white disabled:opacity-50", b.cls)}>{b.label}</button>
+              ))}
+              <button type="button" className="ml-auto text-xs underline" onClick={() => setSel([])}>Clear</button>
+            </div>
+          )}
           {!r ? <Spinner /> : r.items.length === 0 ? (
             <Card className="p-8 text-center text-sm text-slate-500">No WhatsApp leads{f.search || f.status || f.number || f.ad || f.date_from || f.date_to ? " match these filters" : " yet"}.</Card>
           ) : (
@@ -97,13 +128,25 @@ export function WaLeads() {
               <table className="w-full min-w-[900px] text-sm">
                 <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
                   <tr>
+                    {r.can_mark && (
+                      <th className="w-8 px-3 py-2">
+                        <input type="checkbox" aria-label="Select all on this page" checked={r.items.length > 0 && r.items.every((x) => sel.includes(x.id))}
+                          onChange={(e) => setSel(e.target.checked ? Array.from(new Set([...sel, ...r.items.map((x) => x.id)])) : sel.filter((i) => !r.items.some((x) => x.id === i)))} />
+                      </th>
+                    )}
                     <th className="px-3 py-2">Lead</th><th className="px-3 py-2">Received on</th><th className="px-3 py-2">Ad</th>
                     <th className="px-3 py-2">First message</th><th className="px-3 py-2">First / last</th><th className="px-3 py-2">Status</th>
                   </tr>
                 </thead>
                 <tbody>
                   {r.items.map((x) => (
-                    <tr key={x.id} onClick={() => setOpen(x.id)} className="cursor-pointer border-t border-slate-100 align-top hover:bg-slate-50">
+                    <tr key={x.id} onClick={() => setOpen(x.id)} className={cx("cursor-pointer border-t border-slate-100 align-top hover:bg-slate-50", sel.includes(x.id) && "bg-sky-50")}>
+                      {r.can_mark && (
+                        <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                          <input type="checkbox" aria-label={`Select ${x.name || x.phone}`} checked={sel.includes(x.id)}
+                            onChange={(e) => setSel((p) => (e.target.checked ? [...p, x.id] : p.filter((i) => i !== x.id)))} />
+                        </td>
+                      )}
                       <td className="px-3 py-2">
                         <div className="font-medium text-slate-900">{x.name || "—"}</div>
                         <div className="tabular-nums text-xs text-slate-600">{fmtPhone(x.phone)}</div>
@@ -125,7 +168,19 @@ export function WaLeads() {
                         {formatDateTime(x.first_message_at)}
                         <div className="text-slate-400">last {timeAgo(x.last_message_at)} · {x.message_count} msg</div>
                       </td>
-                      <td className="px-3 py-2"><Badge tone={STATUS_TONE[x.status] ?? "slate"}>{x.status_label}</Badge></td>
+                      <td className="px-3 py-2" onClick={(e) => e.stopPropagation()}>
+                        <Badge tone={STATUS_TONE[x.status] ?? "slate"}>{x.status_label}</Badge>
+                        {x.marked_by && <div className="mt-0.5 text-[11px] text-slate-500">{x.marked_by} · {timeAgo(x.marked_at ?? null)}</div>}
+                        {x.meta && <div className="mt-0.5"><Badge tone={META_TONE[x.meta.status] ?? "slate"}>Meta: {x.meta.status_label}</Badge></div>}
+                        {r.can_mark && (
+                          <div className="mt-1 flex gap-1">
+                            {MARK_BTNS.filter((b) => b.k !== x.status).map((b) => (
+                              <button key={b.k} type="button" disabled={marking} onClick={() => doMark([x.id], b.k)}
+                                className={cx("rounded px-2 py-0.5 text-[11px] font-semibold text-white disabled:opacity-50", b.cls)}>{b.label}</button>
+                            ))}
+                          </div>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -141,15 +196,21 @@ export function WaLeads() {
           )}
         </>
       )}
-      {open !== null && <LeadModal id={open} onClose={() => setOpen(null)} />}
+      {open !== null && <LeadModal id={open} onClose={() => setOpen(null)} onChanged={load} />}
     </>
   );
 }
 
-function LeadModal({ id, onClose }: { id: number; onClose: () => void }) {
+function LeadModal({ id, onClose, onChanged }: { id: number; onClose: () => void; onChanged: () => void }) {
   const [d, setD] = useState<WaLeadDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  useEffect(() => { waLeadsService.get(id).then(setD).catch((e) => setErr(errorMessage(e))); }, [id]);
+  const [busy, setBusy] = useState(false);
+  const get = useCallback(() => { waLeadsService.get(id).then(setD).catch((e) => setErr(errorMessage(e))); }, [id]);
+  useEffect(() => { get(); }, [get]);
+  async function markAs(st: Mark) {
+    setBusy(true); setErr(null);
+    try { await waLeadsService.mark([id], st); get(); onChanged(); } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+  }
   return (
     <Modal open onClose={onClose} size="lg" title={d ? `${d.name || "WhatsApp lead"} · ${fmtPhone(d.phone)}` : "WhatsApp lead"}
       footer={<Button variant="ghost" onClick={onClose}>Close</Button>}>
@@ -162,6 +223,36 @@ function LeadModal({ id, onClose }: { id: number; onClose: () => void }) {
             <a href={`https://wa.me/${d.phone}`} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs font-medium text-emerald-700 hover:underline">
               <MessageCircle className="h-3.5 w-3.5" aria-hidden /> Open in WhatsApp
             </a>
+          </div>
+          {/* v2.118: marking */}
+          <div className="mb-4 rounded-lg p-3 ring-1 ring-slate-200">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-semibold text-slate-900">Mark as:</span>
+              {d.can_mark ? MARK_BTNS.map((b) => (
+                <button key={b.k} type="button" disabled={busy || d.status === b.k} onClick={() => markAs(b.k)}
+                  className={cx("rounded-lg px-3 py-1.5 text-sm font-semibold text-white disabled:cursor-default", d.status === b.k ? "ring-2 ring-offset-1 ring-slate-900" : "", b.cls, busy && "opacity-60")}>
+                  {d.status === b.k ? "✓ " : ""}{b.label}
+                </button>
+              )) : <span className="text-xs text-slate-500">(the Boss, Hitesh or Satish Sir mark leads)</span>}
+            </div>
+            {d.marked_by && <p className="mt-1 text-xs text-slate-600">Marked {d.status_label} by <b>{d.marked_by}</b>, {formatDateTime(d.marked_at ?? null)}</p>}
+            {!d.ctwa_clid && <p className="mt-1 text-xs text-amber-700">No Meta ad click ID for this lead — if marked Doctor it can&apos;t be reported to Meta (Printer still works).</p>}
+            {d.history.length > 0 && (
+              <details className="mt-2 text-xs text-slate-600">
+                <summary className="cursor-pointer font-medium text-slate-700">History ({d.history.length})</summary>
+                <ul className="mt-1 space-y-0.5">
+                  {d.history.map((h, i) => (
+                    <li key={i}>{formatDateTime(h.at)} — {h.by ?? "—"}: {h.old_label ?? "—"} → <b>{h.new_label}</b>{h.note ? ` (${h.note})` : ""}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
+            {d.meta_calls.length > 0 && (
+              <div className="mt-2 space-y-1 text-xs">
+                <div className="font-medium text-slate-700">Meta</div>
+                {d.meta_calls.map((j) => <MetaLine key={j.id} j={j} canRetry={d.can_retry} onDone={get} />)}
+              </div>
+            )}
           </div>
           <div className="mb-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-700 ring-1 ring-slate-200">
             <div className="mb-1 font-semibold text-slate-900">Ad details (from Meta, as received)</div>
@@ -289,6 +380,85 @@ function RawLog({ onChanged }: { onChanged: () => void }) {
         </div>
       )}
       <p className="mt-4 flex items-center gap-1 text-xs text-slate-400"><ExternalLink className="h-3 w-3" aria-hidden /> Requests are kept as received, for checking. Nothing here is sent anywhere.</p>
+    </>
+  );
+}
+
+
+function MetaLine({ j, canRetry, onDone }: { j: MetaJob; canRetry: boolean; onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Badge tone={META_TONE[j.status] ?? "slate"}>{j.status_label}</Badge>
+      <span className="text-slate-700">{j.action_label}</span>
+      <span className="text-slate-400">{formatDateTime(j.sent_at ?? j.created_at)}{j.attempts > 1 ? ` · tried ${j.attempts}×` : ""}</span>
+      {canRetry && (j.status === "failed" || j.status === "queued") && (
+        <button type="button" disabled={busy} className="font-medium text-navy-700 hover:underline disabled:opacity-50" onClick={async () => {
+          setBusy(true);
+          try { await waLeadsService.metaRetry(j.id); window.setTimeout(onDone, 1500); } finally { setBusy(false); }
+        }}>Send again</button>
+      )}
+      {j.last_error && <span className="basis-full text-[11px] text-slate-500">{j.last_error}</span>}
+    </div>
+  );
+}
+
+/** v2.118: every call to Meta — Doctor (QualifiedLead) and Printer (exclusion audience) — with Meta's answer. */
+function MetaLog() {
+  const [status, setStatus] = useState("");
+  const [page, setPage] = useState(1);
+  const [r, setR] = useState<MetaJobList | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [openId, setOpenId] = useState<number | null>(null);
+  const load = useCallback(() => { waLeadsService.metaLog(status, page).then(setR).catch((e) => setErr(errorMessage(e))); }, [status, page]);
+  useEffect(() => { load(); }, [load]);
+  const pages = r ? Math.max(1, Math.ceil(r.total / r.page_size)) : 1;
+  return (
+    <>
+      <p className="mb-3 text-sm text-slate-600">
+        Doctor → a <b>QualifiedLead</b> event to Meta (only leads with an ad click ID). Printer → the number is added to the
+        <b> exclusion audience</b> (removed again if the marking changes). Other → nothing.
+      </p>
+      {r && (!r.ready.doctor || !r.ready.printer) && (
+        <div className="mb-3"><Alert tone="amber">Waiting for the Meta keys on the server: {r.ready.missing.join(", ")}. Calls stay &quot;Waiting&quot; until then.</Alert></div>
+      )}
+      <div className="mb-3 flex flex-wrap items-center gap-1.5">
+        {[["", "All"], ...Object.entries(r?.statuses ?? {})].map(([k, label]) => (
+          <button key={k} type="button" onClick={() => { setStatus(k); setPage(1); }}
+            className={cx("rounded-full border px-3 py-1 text-sm", status === k ? "border-navy-700 bg-navy-700 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50")}>
+            {label}{k ? ` (${r?.counts[k] ?? 0})` : ""}
+          </button>
+        ))}
+        <button type="button" onClick={load} className="ml-auto inline-flex items-center gap-1 text-sm text-navy-700 hover:underline"><RefreshCw className="h-3.5 w-3.5" aria-hidden /> Refresh</button>
+      </div>
+      {err && <div className="mb-3"><Alert>{err}</Alert></div>}
+      {!r ? <Spinner /> : r.items.length === 0 ? <Card className="p-8 text-center text-sm text-slate-500">No Meta calls yet — they start when leads are marked Doctor or Printer.</Card> : (
+        <Card className="divide-y divide-slate-100">
+          {r.items.map((j) => (
+            <div key={j.id} className="p-3 text-sm">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-medium text-slate-900">{j.lead_name || "—"}</span>
+                <span className="tabular-nums text-xs text-slate-600">{j.lead_phone ? fmtPhone(j.lead_phone) : ""}</span>
+                <button type="button" className="ml-auto text-xs font-medium text-navy-700 hover:underline" onClick={() => setOpenId(openId === j.id ? null : j.id)}>
+                  {openId === j.id ? "Hide" : "Show"} Meta&apos;s answer
+                </button>
+              </div>
+              <div className="mt-1"><MetaLine j={j} canRetry={r.can_retry} onDone={load} /></div>
+              <div className="mt-0.5 text-[11px] text-slate-400">by {j.requested_by ?? "—"}{j.fbtrace_id ? ` · fbtrace ${j.fbtrace_id}` : ""}</div>
+              {openId === j.id && (
+                <pre className="mt-2 max-h-72 overflow-auto rounded bg-slate-900 p-3 text-[11px] text-slate-100">{j.response != null ? JSON.stringify(j.response, null, 2) : "(nothing yet)"}</pre>
+              )}
+            </div>
+          ))}
+        </Card>
+      )}
+      {r && pages > 1 && (
+        <div className="mt-3 flex items-center justify-end gap-2 text-sm">
+          <Button variant="secondary" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+          <span className="text-slate-600">Page {page} of {pages}</span>
+          <Button variant="secondary" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
+        </div>
+      )}
     </>
   );
 }

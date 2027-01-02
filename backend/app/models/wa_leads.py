@@ -45,6 +45,8 @@ class WaLead(Base):
     ad_headline: Mapped[str | None] = mapped_column(Text)
     ctwa_clid: Mapped[str | None] = mapped_column(Text)
     referral: Mapped[dict | None] = mapped_column(JSONB)
+    marked_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))  # v2.118
+    marked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(),
                                                  onupdate=func.now())
@@ -76,3 +78,39 @@ class WaLeadMessage(Base):
     referral: Mapped[dict | None] = mapped_column(JSONB)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class WaLeadHistory(Base):
+    """v2.118: every change of a lead's marking."""
+    __tablename__ = "wa_lead_history"
+
+    id: Mapped[int] = pk()
+    lead_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("wa_leads.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    field: Mapped[str] = mapped_column(String(20), nullable=False, default="status")
+    old_value: Mapped[str | None] = mapped_column(String(40))
+    new_value: Mapped[str | None] = mapped_column(String(40))
+    note: Mapped[str | None] = mapped_column(String(300))
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+class MetaSyncLog(Base):
+    """v2.118: one Meta call — qualified_lead (Conversions API), audience_add / audience_remove (Custom Audience)."""
+    __tablename__ = "meta_sync_log"
+
+    id: Mapped[int] = pk()
+    lead_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("wa_leads.id", ondelete="CASCADE"), nullable=False)
+    action: Mapped[str] = mapped_column(String(20), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    event_id: Mapped[str | None] = mapped_column(String(80))
+    event_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    next_try_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    response: Mapped[dict | list | None] = mapped_column(JSONB)
+    fbtrace_id: Mapped[str | None] = mapped_column(String(80))
+    requested_by_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now(),
+                                                 onupdate=func.now())
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -516,13 +516,20 @@ def list_leads(db: Session, user: User, *, search: str | None = None, status: st
     page = max(1, int(page or 1))
     rows = db.scalars(q.order_by(WaLead.last_message_at.desc(), WaLead.id.desc()).offset((page - 1) * PAGE).limit(PAGE)).all()
     labels = number_labels(db)
+    from app.services import wa_marking as wm  # v2.118
+
+    meta = wm.meta_summary(db, [x.id for x in rows])
+    markers = {u.id: u.full_name for u in db.scalars(select(User).where(User.id.in_({x.marked_by_id for x in rows if x.marked_by_id})))} if rows else {}
     counts = dict(db.execute(select(WaLead.status, func.count()).group_by(WaLead.status)).all())
     numbers = sorted({n for (n,) in db.execute(select(WaLeadMessage.integrated_number).distinct()) if n})
     ads = db.execute(select(WaLead.ad_id, func.max(WaLead.ad_headline), func.count()).where(WaLead.ad_id.is_not(None))
                      .group_by(WaLead.ad_id).order_by(func.count().desc()).limit(100)).all()
     errors = db.scalar(select(func.count()).select_from(WaWebhookEvent).where(WaWebhookEvent.status == "error")) or 0
     return {
-        "items": [_lead_out(x, labels) for x in rows], "total": total, "page": page, "page_size": PAGE,
+        "items": [_lead_out(x, labels) | {"marked_by": markers.get(x.marked_by_id or 0), "marked_at": x.marked_at,
+                                           "meta": meta.get(x.id)} for x in rows],
+        "total": total, "page": page, "page_size": PAGE,
+        "can_mark": wm.can_mark(user), "meta_ready": wm.meta_ready(),
         "counts": {k: counts.get(k, 0) for k in STATUSES}, "statuses": STATUSES,
         "numbers": [{"number": n, "label": labels.get(n)} for n in numbers],
         "ads": [{"ad_id": a, "headline": h, "leads": c} for a, h, c in ads],
@@ -553,6 +560,11 @@ def lead_detail(db: Session, user: User, lead_id: int) -> dict:
                       .order_by(WaLeadMessage.received_at, WaLeadMessage.id)).all()
     out = _lead_out(x, labels)
     out.update({"referral": x.referral, "ctwa_clid": x.ctwa_clid, "messages": [_msg_out(m, labels) for m in msgs]})
+    from app.services import wa_marking as wm  # v2.118: marking, history, Meta calls
+
+    out.update(wm.lead_extra(db, x))
+    out["can_mark"] = wm.can_mark(user)
+    out["can_retry"] = can_manage(user)
     return out
 
 
@@ -609,7 +621,7 @@ def to_xlsx(db: Session, user: User, **filters: Any) -> bytes:
     ws = wb.active
     ws.title = "WhatsApp Leads"
     head = ["Lead ID", "Name", "Phone", "Status", "First message on", "Last message on", "Messages", "Received on number",
-            "Number name", "Ad ID", "Ad headline", "Ad link", "Ad click ID present", "First message"]
+            "Number name", "Ad ID", "Ad headline", "Ad link", "Ad click ID present", "First message", "Marked by", "Marked on"]
     ws.append(head)
     for c in ws[1]:
         c.font = Font(bold=True, color="FFFFFF")
@@ -619,8 +631,10 @@ def to_xlsx(db: Session, user: User, **filters: Any) -> bytes:
                    x.first_message_at.astimezone(tz).strftime("%d %b %Y %H:%M"),
                    x.last_message_at.astimezone(tz).strftime("%d %b %Y %H:%M"), x.message_count, x.first_number or "",
                    labels.get(x.first_number or "", ""), x.ad_id or "", x.ad_headline or "", x.ad_source_url or "",
-                   "Yes" if x.ctwa_clid else "No", (x.first_text or "")[:2000]])
-    widths = [8, 24, 15, 14, 18, 18, 9, 15, 18, 20, 30, 30, 10, 60]
+                   "Yes" if x.ctwa_clid else "No", (x.first_text or "")[:2000],
+                   (db.get(User, x.marked_by_id).full_name if x.marked_by_id and db.get(User, x.marked_by_id) else ""),
+                   x.marked_at.astimezone(tz).strftime("%d %b %Y %H:%M") if x.marked_at else ""])
+    widths = [8, 24, 15, 14, 18, 18, 9, 15, 18, 20, 30, 30, 10, 60, 18, 18]
     for i, w in enumerate(widths):
         ws.column_dimensions[chr(65 + i)].width = w
     for row in ws.iter_rows(min_row=2):

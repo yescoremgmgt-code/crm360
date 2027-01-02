@@ -80,6 +80,13 @@ class Settings(BaseSettings):
     # v2.117: WhatsApp Leads — MSG91 sends this value in a custom header on its inbound webhook (set it in .env only)
     msg91_webhook_secret: str = ""
     msg91_webhook_header: str = "X-Webhook-Secret"
+    # v2.118: Meta reporting for WhatsApp Leads (Doctor -> Conversions API QualifiedLead, Printer -> Custom Audience).
+    # Until all are set, the Meta calls wait in the queue.
+    meta_access_token: str = ""
+    meta_waba_id: str = ""
+    meta_dataset_id: str = ""
+    meta_printer_audience_id: str = ""
+    meta_graph_version: str = "v25.0"
 
     @field_validator("environment")
     @classmethod

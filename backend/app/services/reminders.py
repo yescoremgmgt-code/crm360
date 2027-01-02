@@ -167,6 +167,9 @@ def _watch_orders_once() -> None:
 
         try:
             sweep_wa(db)  # v2.117: WhatsApp requests not processed yet, attachments still to save
+            from app.services.wa_marking import send_queued as send_meta
+
+            send_meta()  # v2.118: Doctor / Printer calls to Meta that are due (waits while the keys aren't set)
         except Exception:  # noqa: BLE001
             logger.exception("WhatsApp leads sweep failed")
         from app.services.desktop_alerts import watch_app_off
