@@ -22,7 +22,7 @@ export function VersionWatcher() {
         .then((j: { version?: string } | null) => { if (!stop && j?.version) setServer(j.version); })
         .catch(() => undefined);
     check();
-    const t = setInterval(check, 5 * 60_000);
+    const t = setInterval(() => { if (document.visibilityState === "visible") check(); }, 5 * 60_000); // v2.119: not in the background
     const onShow = () => document.visibilityState === "visible" && check();
     document.addEventListener("visibilitychange", onShow);
     return () => { stop = true; clearInterval(t); document.removeEventListener("visibilitychange", onShow); };

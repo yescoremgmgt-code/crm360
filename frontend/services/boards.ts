@@ -176,10 +176,11 @@ export const boardsService = {
   myPlates: () => api<PlatesBoard>("/boards/my-plates"),
 };
 
-export const previewUrl = (orderId: number, versionId?: number | null, fileId?: number | null) => {
+export const previewUrl = (orderId: number, versionId?: number | null, fileId?: number | null, w?: number) => {
   const q = new URLSearchParams();
   if (versionId) q.set("version", String(versionId));
   if (fileId) q.set("file", String(fileId)); // v2.36: one file of a multi-file proof
+  if (w) q.set("w", String(w)); // v2.119: a smaller copy for the on-page view
   const s = q.toString();
   return `/api/orders/${orderId}/design/preview${s ? `?${s}` : ""}`;
 };

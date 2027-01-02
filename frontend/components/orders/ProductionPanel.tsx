@@ -411,7 +411,7 @@ function FinalCopyBox({ order, onDone }: { order: Order; onDone: (o: Order) => v
             <button type="button" onClick={() => setView(images.findIndex((x) => x.id === f.id))} title={`${f.original_filename} — click to open and zoom`}
               className="group relative block cursor-zoom-in overflow-hidden rounded-md bg-white ring-1 ring-indigo-200 hover:ring-2 hover:ring-indigo-400">
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={ordersService.fileViewUrl(f.id)} alt={f.original_filename} className="h-28 w-auto max-w-[220px] object-contain" />
+              <img src={ordersService.fileThumbUrl(f.id, 480)} alt={f.original_filename} loading="lazy" decoding="async" className="h-28 w-auto max-w-[220px] object-contain" />
               <span className="pointer-events-none absolute right-1 top-1 inline-flex items-center gap-0.5 rounded bg-black/55 px-1 py-0.5 text-[10px] text-white">
                 <ZoomIn className="h-3 w-3" aria-hidden /> Zoom
               </span>

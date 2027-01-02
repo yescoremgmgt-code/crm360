@@ -52,7 +52,8 @@ export function ProtectedDesign({
     setState("loading");
     (async () => {
       try {
-        const res = await fetch(previewUrl(orderId, versionId, fileId), { credentials: "same-origin", cache: "no-store" });
+        // v2.119: the on-page view gets a smaller copy (fast on phones); the zoom view (hiRes) gets the full picture
+        const res = await fetch(previewUrl(orderId, versionId, fileId, hiRes ? undefined : 1600), { credentials: "same-origin", cache: "no-store" });
         if (!res.ok) {
           const j = await res.json().catch(() => null);
           throw new Error(j?.error?.message ?? "The design couldn't be loaded.");

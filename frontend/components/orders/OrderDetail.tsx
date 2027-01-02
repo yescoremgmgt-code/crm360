@@ -1,14 +1,12 @@
 "use client";
 
 import { ArrowLeft, Ban, BookOpen, CheckCircle2, FastForward, MessageCircle, Repeat, PauseCircle, PlayCircle, Download, Eye, FileUp, Pencil, ReceiptText, Send, Trash2, XCircle } from "lucide-react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { formatSize } from "@/components/AttachmentsSection";
-import { DateTimeInput, DesignPanel } from "@/components/orders/DesignPanel";
-import { FulfilmentPanel } from "@/components/orders/FulfilmentPanel";
-import { PaymentsPanel } from "@/components/orders/PaymentsPanel";
-import { ProductionPanel } from "@/components/orders/ProductionPanel";
+import { DateTimeInput } from "@/components/orders/DateTimeInput";
 import { OrderPdfButtons } from "@/components/orders/OrderPdfButtons";
 import { ProductList } from "@/components/orders/ProductItems";
 import { formatQty, OrderStatusBadge, PriorityTag, StageTracker } from "@/components/orders/OrderBits";
@@ -28,6 +26,16 @@ import {
   type InactiveInfo,
   type StageOptions,
 } from "@/services/orders";
+
+// v2.119 (Boss, 2 Jan 2027 — the CRM was getting heavy on phones): the big sections of the order page are loaded only when
+// the page shows them, instead of all at once with the page.
+function SectionLoading() {
+  return <div className="my-4 flex h-24 items-center justify-center rounded-xl bg-white text-sm text-slate-400 ring-1 ring-slate-200">Loading…</div>;
+}
+const DesignPanel = dynamic(() => import("@/components/orders/DesignPanel").then((m) => m.DesignPanel), { loading: SectionLoading });
+const PaymentsPanel = dynamic(() => import("@/components/orders/PaymentsPanel").then((m) => m.PaymentsPanel), { loading: SectionLoading });
+const ProductionPanel = dynamic(() => import("@/components/orders/ProductionPanel").then((m) => m.ProductionPanel), { loading: SectionLoading });
+const FulfilmentPanel = dynamic(() => import("@/components/orders/FulfilmentPanel").then((m) => m.FulfilmentPanel), { loading: SectionLoading });
 
 const FILE_LABELS: Record<string, string> = {
   order: "Order document",

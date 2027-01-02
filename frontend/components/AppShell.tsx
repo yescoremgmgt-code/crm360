@@ -3,7 +3,7 @@
 import { KeyRound, Loader2, LogOut, Menu, Search, SlidersHorizontal, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useAuth } from "@/components/AuthProvider";
 import { ChatBubble } from "@/components/ChatBubble";
@@ -11,6 +11,7 @@ import { FinalCopyAlert } from "@/components/FinalCopyAlert";
 import { VersionWatcher } from "@/components/VersionWatcher";
 import { applyMenuPrefs, MenuCustomizer, useMenuPrefs, type MenuPrefs } from "@/components/MenuCustomizer";
 import { NotificationBell } from "@/components/NotificationBell";
+import { PerfMonitor } from "@/components/PerfMonitor";
 import { PushPrompt } from "@/components/PushCard";
 import { InstallAppButton } from "@/components/PwaSupport";
 import { syncPush } from "@/lib/push";
@@ -18,41 +19,25 @@ import { ThemeToggle } from "@/components/Theme";
 import { Avatar, cx } from "@/components/ui";
 import { findNavItem, navForUser, type NavItem } from "@/lib/nav";
 import { useRealtime } from "@/lib/realtime";
-import { conversationsService } from "@/services/conversations";
-import { groupsService } from "@/services/groups";
+import { refreshPulse, usePulse } from "@/lib/pulse";
 
 /** v2.30: unread group messages (red when it includes a high-priority group). */
 function useUnreadGroups(): number {
-  const [n, setN] = useState(0);
-  const load = useCallback(() => {
-    groupsService.unread().then((r) => setN(r.unread)).catch(() => undefined);
-  }, []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 60_000);
-    return () => clearInterval(t);
-  }, [load]);
+  // v2.119: from the one combined background check (usePulse) instead of its own request every minute
+  const p = usePulse();
   useRealtime((ev) => {
-    if (ev.type === "group.message" || ev.type === "group.read" || ev.type === "group.changed") load();
-  }, [load]);
-  return n;
+    if (ev.type === "group.message" || ev.type === "group.read" || ev.type === "group.changed") refreshPulse();
+  }, []);
+  return p?.groups ?? 0;
 }
 
 /** Unread conversation messages for the signed-in user, kept up to date live. */
 function useUnreadMessages(): number {
-  const [n, setN] = useState(0);
-  const load = useCallback(() => {
-    conversationsService.unreadCount().then((r) => setN(r.unread)).catch(() => undefined);
-  }, []);
-  useEffect(() => {
-    load();
-    const t = setInterval(load, 60_000);
-    return () => clearInterval(t);
-  }, [load]);
+  const p = usePulse();
   useRealtime((ev) => {
-    if (ev.type === "message.created" || ev.type === "read" || ev.type === "notification") load();
-  }, [load]);
-  return n;
+    if (ev.type === "message.created" || ev.type === "read" || ev.type === "notification") refreshPulse();
+  }, []);
+  return p?.messages ?? 0;
 }
 
 function Brand() {
@@ -264,6 +249,7 @@ export function AppShell({ nav: fullNav, children }: { nav: NavItem[]; children:
         </header>
         <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 lg:px-8 print:max-w-none print:p-0">
           <VersionWatcher />
+          <PerfMonitor />
           <PushPrompt />
           {children}
         </main>

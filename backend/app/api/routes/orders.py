@@ -531,11 +531,21 @@ def order_pdf(order_id: int, user: CurrentUser, db: DbDep, download: bool = True
 
 
 @router.get("/order-files/{file_id}/download")
-def download_order_file(file_id: int, user: CurrentUser, db: DbDep, inline: bool = False):
+def download_order_file(file_id: int, user: CurrentUser, db: DbDep, inline: bool = False,
+                        w: int | None = Query(default=None, ge=1, le=4000)):
     f, path = svc.get_file(db, user, file_id)
     o = db.get(SalesOrder, f.order_id)
     if not boards.can_download(db, user, o, f):
         raise ForbiddenError("Design files are view-only for you. Open the order to see the design.")
+    if inline and w:  # v2.119: a small copy for previews on phones (the full picture when tapped)
+        from app.services import thumbs
+
+        small = thumbs.thumb(path, f"of{f.id}", f.content_type, w)
+        if small:
+            return FileResponse(small[0], media_type=small[1], content_disposition_type="inline",
+                                filename=f"preview-{f.id}.jpg",
+                                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, max-age=604800",
+                                         "Content-Security-Policy": "sandbox; default-src 'none'"})
     headers = {"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"}
     # v2.34.1: ?inline=1 shows a photo or PDF in the page (payment proofs in a lightbox) instead of downloading it
     show = inline and (f.content_type.startswith("image/") or f.content_type == "application/pdf")
@@ -552,6 +562,9 @@ def download_order_file(file_id: int, user: CurrentUser, db: DbDep, inline: bool
 def delete_order_file(file_id: int, request: Request, user: CurrentUser, db: DbDep):
     svc.delete_file(db, user, file_id, ip=client_ip(request))
     db.commit()
+    from app.services import thumbs
+
+    thumbs.forget(f"of{file_id}")  # v2.119: its small copies
     return Response(status_code=204)
 
 
@@ -630,9 +643,19 @@ def design_overview(order_id: int, user: CurrentUser, db: DbDep):
 
 
 @router.get("/orders/{order_id}/design/preview")
-def design_preview(order_id: int, user: CurrentUser, db: DbDep, version: int | None = None, file: int | None = None):
-    """View-only: shown inline, never saved by the browser's cache. v2.36: ?file= picks one file of the proof."""
+def design_preview(order_id: int, user: CurrentUser, db: DbDep, version: int | None = None, file: int | None = None,
+                   w: int | None = Query(default=None, ge=1, le=4000)):
+    """View-only: shown inline, never saved by the browser's cache. v2.36: ?file= picks one file of the proof.
+    v2.119: ?w= sends a smaller copy for the on-page view (the zoom view asks for the full picture)."""
     _, f, path = boards.preview_file(db, user, order_id, version, file)
+    if w:
+        from app.services import thumbs
+
+        small = thumbs.thumb(path, f"of{f.id}", f.content_type, w)
+        if small:
+            return FileResponse(small[0], media_type=small[1], content_disposition_type="inline", filename="design-preview",
+                                headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store, max-age=0",
+                                         "X-Robots-Tag": "noindex"})
     return FileResponse(
         path, media_type=f.content_type, content_disposition_type="inline", filename="design-preview",
         headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store, max-age=0",

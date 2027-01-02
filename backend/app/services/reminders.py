@@ -163,15 +163,18 @@ def _watch_orders_once() -> None:
 
         given = dispatch_waiting(db, _SYSTEM)  # v2.72: the Order Pool, one order per designer per 15 minutes
         db.commit()
+        from app.services.perf import cleanup as perf_cleanup
         from app.services.wa_leads import sweep as sweep_wa
+        from app.services.wa_marking import send_queued as send_meta
 
-        try:
-            sweep_wa(db)  # v2.117: WhatsApp requests not processed yet, attachments still to save
-            from app.services.wa_marking import send_queued as send_meta
-
-            send_meta()  # v2.118: Doctor / Printer calls to Meta that are due (waits while the keys aren't set)
-        except Exception:  # noqa: BLE001
-            logger.exception("WhatsApp leads sweep failed")
+        for name, job in (("WhatsApp leads sweep", lambda: sweep_wa(db)),  # v2.117: requests / attachments still to do
+                          ("Meta sending", send_meta),  # v2.118: Doctor / Printer calls to Meta (waits without keys)
+                          ("Speed report cleanup", lambda: (perf_cleanup(db), db.commit()))):  # v2.119: > 60 days
+            try:
+                job()
+            except Exception:  # noqa: BLE001
+                db.rollback()
+                logger.exception("%s failed", name)
         from app.services.desktop_alerts import watch_app_off
 
         if watch_app_off(db):  # v2.103: a present designer's Windows app is off

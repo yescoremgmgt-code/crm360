@@ -596,6 +596,8 @@ export const ordersService = {
   fileUrl: (fileId: number) => `/api/order-files/${fileId}/download`,
   /** v2.34.1: shown in the page (photos and PDFs), for the proof lightbox. */
   fileViewUrl: (fileId: number) => `/api/order-files/${fileId}/download?inline=1`,
+  /** v2.119: a small copy of a picture for previews (the full one opens on tap). Non-pictures come back as they are. */
+  fileThumbUrl: (fileId: number, w = 480) => `/api/order-files/${fileId}/download?inline=1&w=${w}`,
   design: (id: number) => api<DesignOverview>(`/orders/${id}/design`),
   logCall: (id: number, body: { outcome: string; remarks: string; called_at?: string | null; callback_at?: string | null }) =>
     api<Order>(`/orders/${id}/calls`, { method: "POST", body }),

@@ -41,6 +41,7 @@ from app.models.drive_vault import DriveFile, DriveFolder, DriveUpload, VaultAcc
 from app.models.estimates import Estimate, EstimateItem
 from app.models.integration import AppSetting, OAuthClient, OAuthCode, OAuthToken
 from app.models.billing import BillEditRequest, BillingProfile, Invoice, InvoiceItem, InvoiceVersion
+from app.models.perf import PerfSample  # v2.119
 from app.models.wa_leads import MetaSyncLog, WaLead, WaLeadHistory, WaLeadMessage, WaWebhookEvent  # v2.117/118
 from app.models.leads import LeadAdSet, LeadQualityReport, LeadQualityRow, LeadReport, LeadReportFund, LeadReportRow
 from app.models.user import Department, PushSubscription, TaskAssignTarget, User, UserSession
@@ -60,6 +61,7 @@ __all__ = [
     "BillEditRequest",
     "LeadAdSet",
     "WaLead",
+    "PerfSample",
     "WaLeadHistory",
     "MetaSyncLog",
     "WaLeadMessage",

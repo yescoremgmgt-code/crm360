@@ -12,6 +12,7 @@ import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPoi
 import { useAuth } from "@/components/AuthProvider";
 import { useRealtime } from "@/lib/realtime";
 import { groupsService, type GroupSummary } from "@/services/groups";
+import { useVisibleInterval } from "@/lib/visible";
 
 const SIZE = 56;
 const POS_KEY = "ct360-bubble-pos";
@@ -109,9 +110,8 @@ export function ChatBubble() {
   }, []);
   useEffect(() => {
     if (user) refresh();
-    const t = setInterval(() => user && refresh(), 120_000); // safety net if the live connection drops
-    return () => clearInterval(t);
   }, [user, refresh]);
+  useVisibleInterval(() => { if (user) refresh(); }, 120_000); // safety net if the live connection drops (paused in background)
 
   useRealtime(
     (ev) => {

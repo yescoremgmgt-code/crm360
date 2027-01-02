@@ -75,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const onVisible = () => void check();
     document.addEventListener("visibilitychange", onVisible);
     window.addEventListener("focus", onVisible);
-    const t = window.setInterval(onVisible, 5 * 60_000);
+    const t = window.setInterval(() => { if (document.visibilityState === "visible") onVisible(); }, 5 * 60_000); // v2.119
     return () => {
       document.removeEventListener("visibilitychange", onVisible);
       window.removeEventListener("focus", onVisible);

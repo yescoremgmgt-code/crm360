@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { Alert, Badge, Button, Card, cx } from "@/components/ui";
 import { api, errorMessage } from "@/lib/api";
+import { useVisibleInterval } from "@/lib/visible";
 
 /** v2.29: designers mark themselves present; orders go automatically and fairly to present designers. */
 const hm = (iso: string) => new Date(iso).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
@@ -32,9 +33,8 @@ export function DesignerAttendance({ mode, onChange }: { mode: "self" | "board";
   }, []);
   useEffect(() => {
     load();
-    const t = setInterval(load, 60_000); // v2.72: the Order Pool changes every minute
-    return () => clearInterval(t);
   }, [load]);
+  useVisibleInterval(load, 60_000); // v2.119: paused while the app is in the background
 
   async function mark(present: boolean, userId?: number) {
     setBusy(userId ?? "me");

@@ -14,6 +14,7 @@ import { formatDate } from "@/lib/taskMeta";
 import { ProofThumb } from "@/components/orders/ProofLightbox";
 import { boardsService, type DesignersBoard, type PlateCard, type PlatesBoard, type VendorsBoard } from "@/services/boards";
 import { ordersService, type OrderMeta } from "@/services/orders";
+import { useVisibleInterval } from "@/lib/visible";
 
 const rs = (v: string | null) => (v === null || v === "" ? "—" : `₹${Number(v).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
 
@@ -39,9 +40,8 @@ function useBoard<T>(load: () => Promise<T>) {
   }, [load]);
   useEffect(() => {
     refresh();
-    const t = setInterval(refresh, 120_000);
-    return () => clearInterval(t);
   }, [refresh]);
+  useVisibleInterval(refresh, 120_000); // v2.119: paused while the app is in the background
   return { data, error, refresh };
 }
 

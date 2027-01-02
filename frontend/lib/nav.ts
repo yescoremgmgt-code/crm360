@@ -138,6 +138,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "Reports", href: "/admin/reports", icon: BarChart3 },
   { label: "Announcements", href: "/admin/announcements", icon: Megaphone },
   { label: "Activity Logs", href: "/admin/activity", icon: History },
+  { label: "Speed report", href: "/admin/speed-report", icon: Gauge }, // v2.119
   { label: "Employee Management", href: "/admin/employees", icon: UserCog },
   { label: "Roles & responsibilities", href: "/admin/responsibilities", icon: ScrollText }, // v2.68
   { label: "Settings", href: "/admin/settings", icon: Settings },

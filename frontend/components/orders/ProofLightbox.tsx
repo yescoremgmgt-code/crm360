@@ -111,7 +111,7 @@ export function ProofThumb({ fileId, name, type, height = 180, footer, className
           </span>
         ) : (
           // eslint-disable-next-line @next/next/no-img-element
-          <img src={ordersService.fileViewUrl(fileId)} alt={name ?? "Payment proof"} loading="lazy" decoding="async"
+          <img src={ordersService.fileThumbUrl(fileId, height > 240 ? 960 : 480)} alt={name ?? "Payment proof"} loading="lazy" decoding="async"
             onError={() => setBroken(true)} className="block h-full w-auto max-w-full object-contain" />
         )}
         <span className="pointer-events-none absolute right-1 top-1 inline-flex items-center gap-0.5 rounded bg-black/55 px-1 py-0.5 text-[10px] text-white opacity-80 group-hover:opacity-100">

@@ -11,6 +11,7 @@ import { timeAgo } from "@/lib/format";
 import { useRealtime } from "@/lib/realtime";
 import { conversationsService } from "@/services/conversations";
 import type { ConversationSummary } from "@/types";
+import { useVisibleInterval } from "@/lib/visible";
 
 export function ConversationList({
   role,
@@ -37,10 +38,7 @@ export function ConversationList({
     if (ev.type === "message.created" || ev.type === "message.updated") load();
   }, [load]);
   // Refresh now and then too, in case live updates are unavailable.
-  useEffect(() => {
-    const t = setInterval(load, 30_000);
-    return () => clearInterval(t);
-  }, [load]);
+  useVisibleInterval(load, 30_000); // v2.119: paused while the app is in the background
 
   if (error) return <Alert>{error}</Alert>;
   if (!items) return <Spinner />;

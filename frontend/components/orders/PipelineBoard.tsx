@@ -10,6 +10,7 @@ import { errorMessage } from "@/lib/api";
 import { formatDateTime } from "@/lib/format";
 import { formatDate } from "@/lib/taskMeta";
 import { formatHours, orderReportsService, type Pipeline, type PipelineCard } from "@/services/orderReports";
+import { useVisibleInterval } from "@/lib/visible";
 
 /** All open orders by stage, delayed ones first (Boss and management). */
 export function PipelineBoard({ base }: { base: "/admin/orders" | "/employee/orders" }) {
@@ -31,9 +32,8 @@ export function PipelineBoard({ base }: { base: "/admin/orders" | "/employee/ord
   }, []);
   useEffect(() => {
     load();
-    const t = window.setInterval(load, 60_000);
-    return () => window.clearInterval(t);
   }, [load]);
+  useVisibleInterval(load, 60_000); // v2.119: paused while the app is in the background
 
   return (
     <>

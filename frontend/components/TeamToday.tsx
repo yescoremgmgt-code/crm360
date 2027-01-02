@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Alert, Card, cx, PageHeader, Spinner } from "@/components/ui";
 import { errorMessage } from "@/lib/api";
 import { tasksService, type TeamDay } from "@/services/tasks";
+import { useVisibleInterval } from "@/lib/visible";
 
 const PRIO: Record<string, string> = { critical: "text-red-700", high: "text-orange-700", medium: "text-slate-700", low: "text-slate-500" };
 
@@ -22,9 +23,8 @@ export function TeamToday({ base }: { base: "/admin" | "/employee" }) {
   }, []);
   useEffect(() => {
     load();
-    const t = setInterval(load, 120_000);
-    return () => clearInterval(t);
   }, [load]);
+  useVisibleInterval(load, 120_000); // v2.119: paused while the app is in the background
 
   const shown = (rows ?? []).filter((r) => !hideIdle || r.today + r.overdue + r.in_review + r.done_today > 0);
   const sum = (k: "today" | "overdue" | "in_review" | "done_today") => (rows ?? []).reduce((a, r) => a + r[k], 0);

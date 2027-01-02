@@ -29,6 +29,16 @@ export function readCookie(name: string): string | null {
 
 type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
 
+/** v2.119: how many page requests are running — the Speed report uses it to see when a page has finished loading.
+ * Background checks (pulse, speed samples) don't count. */
+const QUIET_PATHS = ["/me/pulse", "/perf", "/health"];
+export const apiActivity = { inflight: 0, lastEnd: 0, started: 0 };
+function track(path: string, start: boolean) {
+  if (QUIET_PATHS.some((p) => path.startsWith(p))) return;
+  if (start) { apiActivity.inflight += 1; apiActivity.started += 1; }
+  else { apiActivity.inflight = Math.max(0, apiActivity.inflight - 1); apiActivity.lastEnd = typeof performance !== "undefined" ? performance.now() : 0; }
+}
+
 interface Options {
   method?: Method;
   body?: unknown;
@@ -43,17 +53,23 @@ export async function api<T>(path: string, { method = "GET", body, signal }: Opt
     if (csrf) headers["X-CSRF-Token"] = csrf;
   }
 
-  const res = await fetch(`/api${path}`, {
-    method,
-    headers,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    credentials: "same-origin",
-    cache: "no-store",
-    signal,
-  });
-
-  if (res.status === 204) return undefined as T;
-  const data = await res.json().catch(() => null);
+  track(path, true);
+  let res: Response;
+  let data: any = null; // eslint-disable-line @typescript-eslint/no-explicit-any
+  try {
+    res = await fetch(`/api${path}`, {
+      method,
+      headers,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+    });
+    if (res.status === 204) return undefined as T;
+    data = await res.json().catch(() => null);
+  } finally {
+    track(path, false);
+  }
 
   if (!res.ok) {
     const err = data?.error ?? {};

@@ -8,6 +8,7 @@ import { useAuth } from "@/components/AuthProvider";
 import { Lightbox } from "@/components/Lightbox";
 import { api, errorMessage } from "@/lib/api";
 import { ordersService } from "@/services/orders";
+import { useVisibleInterval } from "@/lib/visible";
 
 /**
  * v2.94 (Boss, 27 Dec 2026): a big pop-up for Lallan Sir (plate role) and the Boss whenever a final copy is waiting
@@ -85,11 +86,11 @@ export function FinalCopyAlert() {
   useEffect(() => {
     if (!eligible) return;
     void load();
-    const t = window.setInterval(() => void load(), POLL_MS);
     const onFocus = () => void load();
     window.addEventListener("focus", onFocus);
-    return () => { window.clearInterval(t); window.removeEventListener("focus", onFocus); };
+    return () => { window.removeEventListener("focus", onFocus); };
   }, [eligible, load]);
+  useVisibleInterval(() => void load(), POLL_MS, eligible); // v2.119: paused while the app is in the background
 
   if (!eligible || list.length === 0) return null;
   const idx = Math.max(0, list.findIndex((x) => x.order_id === curId));
@@ -161,7 +162,7 @@ export function FinalCopyAlert() {
             {imgs[0] ? (
               <button type="button" onClick={openReview} className="shrink-0 overflow-hidden rounded-lg ring-1 ring-slate-200 hover:ring-2 hover:ring-indigo-400" title="Open and zoom">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={ordersService.fileViewUrl(imgs[0].id)} alt="" className="h-24 w-24 object-cover" />
+                <img src={ordersService.fileThumbUrl(imgs[0].id, 240)} alt="" className="h-24 w-24 object-cover" />
               </button>
             ) : <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-400"><ImageIcon className="h-6 w-6" aria-hidden /></div>}
             <div className="min-w-0 flex-1">

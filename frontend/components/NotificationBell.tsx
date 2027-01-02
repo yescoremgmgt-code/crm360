@@ -11,6 +11,7 @@ import { notificationIcon } from "@/lib/notificationMeta";
 import { useRealtime } from "@/lib/realtime";
 import { notificationsService } from "@/services/notifications";
 import type { AppNotification } from "@/types";
+import { refreshPulse, usePulse } from "@/lib/pulse";
 
 export function NotificationItem({ n, onOpen }: { n: AppNotification; onOpen: (n: AppNotification) => void }) {
   const { icon: Icon, cls } = notificationIcon(n.type);
@@ -39,9 +40,10 @@ export function NotificationBell({ allHref }: { allHref: string }) {
   const [items, setItems] = useState<AppNotification[] | null>(null);
   const box = useRef<HTMLDivElement>(null);
 
-  const refreshCount = useCallback(() => {
-    notificationsService.unreadCount().then((r) => setUnread(r.unread)).catch(() => undefined);
-  }, []);
+  // v2.119: the count comes from the one combined background check (usePulse)
+  const pulse = usePulse();
+  useEffect(() => { if (pulse) setUnread(pulse.notifications); }, [pulse]);
+  const refreshCount = useCallback(() => { refreshPulse(); }, []);
   const loadItems = useCallback(() => {
     notificationsService
       .list({ page_size: 10 })
@@ -52,11 +54,6 @@ export function NotificationBell({ allHref }: { allHref: string }) {
       .catch(() => undefined);
   }, []);
 
-  useEffect(() => {
-    refreshCount();
-    const t = setInterval(refreshCount, 60_000);
-    return () => clearInterval(t);
-  }, [refreshCount]);
 
   useRealtime((ev) => {
     if (ev.type === "notification") {
