@@ -529,7 +529,7 @@ def list_leads(db: Session, user: User, *, search: str | None = None, status: st
         "items": [_lead_out(x, labels) | {"marked_by": markers.get(x.marked_by_id or 0), "marked_at": x.marked_at,
                                            "meta": meta.get(x.id)} for x in rows],
         "total": total, "page": page, "page_size": PAGE,
-        "can_mark": wm.can_mark(user), "meta_ready": wm.meta_ready(),
+        "can_mark": wm.can_mark(user), "meta_ready": wm.meta_ready(), "meta_pending": wm.pending_count(db),
         "counts": {k: counts.get(k, 0) for k in STATUSES}, "statuses": STATUSES,
         "numbers": [{"number": n, "label": labels.get(n)} for n in numbers],
         "ads": [{"ad_id": a, "headline": h, "leads": c} for a, h, c in ads],
@@ -564,7 +564,7 @@ def lead_detail(db: Session, user: User, lead_id: int) -> dict:
 
     out.update(wm.lead_extra(db, x))
     out["can_mark"] = wm.can_mark(user)
-    out["can_retry"] = can_manage(user)
+    out["can_retry"] = wm.can_send(user)
     return out
 
 

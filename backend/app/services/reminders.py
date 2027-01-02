@@ -165,10 +165,8 @@ def _watch_orders_once() -> None:
         db.commit()
         from app.services.perf import cleanup as perf_cleanup
         from app.services.wa_leads import sweep as sweep_wa
-        from app.services.wa_marking import send_queued as send_meta
 
         for name, job in (("WhatsApp leads sweep", lambda: sweep_wa(db)),  # v2.117: requests / attachments still to do
-                          ("Meta sending", send_meta),  # v2.118: Doctor / Printer calls to Meta (waits without keys)
                           ("Speed report cleanup", lambda: (perf_cleanup(db), db.commit()))):  # v2.119: > 60 days
             try:
                 job()

@@ -17,9 +17,11 @@ Meta (meta_sync_log; each row is one call, kept with Meta's answer)
              payload = {"schema": "PHONE_SHA256", "data": [sha256(digits with country code)]}
              Added when marked Printer; removed again if the marking changes away from Printer.
 - Other   -> nothing.
-- Until META_ACCESS_TOKEN / META_WABA_ID / META_DATASET_ID / META_PRINTER_AUDIENCE_ID are in .env, calls wait "queued";
-  the every-minute watcher sends them once the keys are there. Failed calls are retried with a growing wait (8 tries);
-  the Boss or Hitesh can press "Send again". The token is sent in a header and never stored or logged.
+- v2.120 (Boss, 2 Jan 2027): NOTHING goes to Meta by itself — no sending right after marking, no every-minute
+  sending, no automatic retries. Marking only prepares the call ("Not sent yet"); it goes when the Boss, Hitesh or
+  Satish Sir press "Send to Meta" (all prepared calls, the selected leads, or one lead), and only for marked leads.
+  A failed call stays "Failed" until Send is pressed again. Changing a marking before sending cancels the prepared call.
+  The token is sent in a header and never stored or logged.
 """
 from __future__ import annotations
 
@@ -46,7 +48,7 @@ MARKS = ("doctor", "printer", "other")
 MARKER_USERNAMES = {"satish"}  # with the Boss and Hitesh (ad sets manager)
 ACTIONS = {"qualified_lead": "Doctor → Meta QualifiedLead", "audience_add": "Printer → added to exclusion audience",
            "audience_remove": "Removed from exclusion audience"}
-SYNC_STATUS = {"queued": "Waiting", "sent": "Sent", "failed": "Failed", "not_reportable": "Not reportable",
+SYNC_STATUS = {"queued": "Not sent yet", "sent": "Sent", "failed": "Failed", "not_reportable": "Not reportable",
                "cancelled": "Cancelled"}
 MAX_TRIES = 8
 GRAPH = "https://graph.facebook.com"
@@ -124,7 +126,7 @@ def _queue(db: Session, user: User, x: WaLead, action: str, now: datetime) -> Me
                     event_id=f"yesprint-wa-lead-{x.id}-qualified" if action == "qualified_lead" else None)
     ready = meta_ready()
     if not (ready["doctor"] if action == "qualified_lead" else ready["printer"]):
-        j.last_error = "Waiting for the Meta keys on the server — it will be sent automatically once they are added."
+        j.last_error = "The Meta keys aren't on the server yet — it can be sent once they are added."
     db.add(j)
     db.flush()
     return j
@@ -238,44 +240,58 @@ def _failed(j: MetaSyncLog, msg: str) -> None:
     j.next_try_at = utcnow() + timedelta(minutes=min(240, 2 ** max(0, (j.attempts or 1) - 1) * 2))
 
 
-def send_queued(ids: list[int] | None = None) -> int:
-    """Background / watcher: send what is due. Own session; never raises."""
-    from app.core.database import SessionLocal
+def can_send(u: User) -> bool:
+    """v2.120: who may press "Send to Meta" — the same people who mark (the Boss, Hitesh, Satish Sir)."""
+    return can_mark(u)
 
-    done = 0
+
+SEND_LIMIT = 60  # per press (each call takes about a second; the rest go with the next press)
+
+
+def send_now(db: Session, user: User, lead_ids: list[int] | None = None) -> dict:
+    """v2.120 (Boss, 2 Jan 2027): nothing goes to Meta by itself — only when "Send to Meta" is pressed, and only the
+    marked leads' calls that haven't gone yet (not sent, or failed). lead_ids limits it to those leads."""
+    if not can_send(user):
+        raise ForbiddenError("Only the Boss, Hitesh and Satish Sir can send to Meta.")
     ready = meta_ready()
     allowed = (["qualified_lead"] if ready["doctor"] else []) + (["audience_add", "audience_remove"] if ready["printer"] else [])
     if not allowed:
-        return 0  # keys not set yet: everything stays waiting
-    try:
-        with SessionLocal() as db:
-            q = select(MetaSyncLog).where(MetaSyncLog.status.in_(("queued", "failed")), MetaSyncLog.attempts < MAX_TRIES,
-                                          MetaSyncLog.action.in_(allowed))
-            if ids:
-                q = q.where(MetaSyncLog.id.in_(ids))
-            else:
-                q = q.where(func.coalesce(MetaSyncLog.next_try_at, MetaSyncLog.created_at) <= utcnow())
-            jobs = list(db.scalars(q.order_by(MetaSyncLog.id).limit(50).with_for_update(skip_locked=True)))
-            for j in jobs:
-                send_one(db, j)
-                done += 1
-            db.commit()
-    except Exception:  # noqa: BLE001
-        logger.exception("Meta sending failed")
-    return done
+        raise ServiceError("The Meta keys aren't on the server yet (" + ", ".join(ready["missing"]) + "). "
+                           "Ask Hitesh to add them, then press Send again.")
+    q = select(MetaSyncLog).where(MetaSyncLog.status.in_(("queued", "failed")), MetaSyncLog.action.in_(allowed))
+    if lead_ids:
+        q = q.where(MetaSyncLog.lead_id.in_([int(i) for i in lead_ids][:500]))
+    jobs = list(db.scalars(q.order_by(MetaSyncLog.id).limit(SEND_LIMIT).with_for_update(skip_locked=True)))
+    for j in jobs:
+        send_one(db, j)
+        db.flush()
+    sent = sum(1 for j in jobs if j.status == "sent")
+    failed = sum(1 for j in jobs if j.status == "failed")
+    not_rep = sum(1 for j in jobs if j.status == "not_reportable")
+    left_q = select(func.count()).select_from(MetaSyncLog).where(MetaSyncLog.status.in_(("queued", "failed")))
+    if lead_ids:
+        left_q = left_q.where(MetaSyncLog.lead_id.in_([int(i) for i in lead_ids][:500]))
+    left = (db.scalar(left_q) or 0) - failed
+    waiting_keys = db.scalar(select(func.count()).select_from(MetaSyncLog).where(
+        MetaSyncLog.status.in_(("queued", "failed")), MetaSyncLog.action.not_in(allowed))) or 0
+    return {"tried": len(jobs), "sent": sent, "failed": failed, "not_reportable": not_rep,
+            "left": max(0, left - waiting_keys), "waiting_keys": waiting_keys}
 
 
-def retry(db: Session, user: User, job_id: int) -> MetaSyncLog:
-    if not wl.can_manage(user):
-        raise ForbiddenError("Only the Boss or Hitesh can send again.")
+def pending_count(db: Session) -> int:
+    return db.scalar(select(func.count()).select_from(MetaSyncLog).where(MetaSyncLog.status.in_(("queued", "failed")))) or 0
+
+
+def retry(db: Session, user: User, job_id: int) -> dict:
+    """Send one call again now (the "Send again" link)."""
+    if not can_send(user):
+        raise ForbiddenError("Only the Boss, Hitesh and Satish Sir can send to Meta.")
     j = db.get(MetaSyncLog, job_id)
     if j is None:
         raise NotFoundError("Not found.")
     if j.status not in ("failed", "queued"):
-        raise ServiceError("Only a waiting or failed call can be sent again.")
-    j.status, j.attempts, j.next_try_at = "queued", 0, utcnow()
-    db.flush()
-    return j
+        raise ServiceError("Only a call that hasn't gone yet can be sent.")
+    return send_now(db, user, [j.lead_id])
 
 
 # ----------------------------------------------------------------------------- for the page
@@ -336,4 +352,4 @@ def list_jobs(db: Session, user: User, *, status: str | None = None, page: int =
     cache: dict = {}
     return {"items": [job_out(db, j, cache, leads.get(j.lead_id)) for j in rows], "total": total, "page": page,
             "page_size": wl.PAGE, "counts": counts, "statuses": SYNC_STATUS, "ready": meta_ready(),
-            "can_retry": wl.can_manage(user)}
+            "can_retry": can_send(user), "pending": pending_count(db)}

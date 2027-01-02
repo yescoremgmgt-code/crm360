@@ -74,13 +74,23 @@ class MarkIn(BaseModel):  # v2.118
 
 
 @router.post("/wa-leads/mark")
-def mark(payload: MarkIn, user: CurrentUser, db: DbDep, background: BackgroundTasks) -> dict:
-    """Doctor / Printer / Other for one or many leads; the Meta calls go out right after (or wait for the keys)."""
+def mark(payload: MarkIn, user: CurrentUser, db: DbDep) -> dict:
+    """Doctor / Printer / Other for one or many leads. Nothing goes to Meta here (v2.120) — only "Send to Meta" sends."""
     queued = wm.mark(db, user, payload.lead_ids, payload.status, payload.note)
     db.commit()
-    if queued:
-        background.add_task(wm.send_queued, queued)
     return {"ok": True, "queued": len(queued)}
+
+
+class SendIn(BaseModel):  # v2.120
+    lead_ids: list[int] | None = Field(default=None, max_length=500)
+
+
+@router.post("/wa-leads/meta-send")
+def meta_send(payload: SendIn, user: CurrentUser, db: DbDep) -> dict:
+    """v2.120: "Send to Meta" — sends the marked leads' calls that haven't gone yet (all, or only the chosen leads)."""
+    out = wm.send_now(db, user, payload.lead_ids)
+    db.commit()
+    return out
 
 
 @router.get("/wa-leads/meta-log")
@@ -89,11 +99,10 @@ def meta_log(user: CurrentUser, db: DbDep, status: str | None = None, page: int 
 
 
 @router.post("/wa-leads/meta-log/{job_id}/retry")
-def meta_retry(job_id: int, user: CurrentUser, db: DbDep, background: BackgroundTasks) -> dict:
-    j = wm.retry(db, user, job_id)
+def meta_retry(job_id: int, user: CurrentUser, db: DbDep) -> dict:
+    out = wm.retry(db, user, job_id)
     db.commit()
-    background.add_task(wm.send_queued, [j.id])
-    return {"ok": True}
+    return out
 
 
 @router.get("/wa-leads/messages/{message_id}/file")

@@ -7,7 +7,7 @@ import { Alert, Badge, Button, Card, cx, Field, Modal, PageHeader, SelectField, 
 import { errorMessage } from "@/lib/api";
 import { formatDateTime, timeAgo } from "@/lib/format";
 import {
-  waLeadsService, waQuery, type MetaJob, type MetaJobList, type WaEventList, type WaFilters, type WaLeadDetail, type WaLeadList, type WaMessage,
+  waLeadsService, waQuery, type MetaJob, type MetaJobList, type MetaSendResult, type WaEventList, type WaFilters, type WaLeadDetail, type WaLeadList, type WaMessage,
 } from "@/services/waLeads";
 
 type Mark = "doctor" | "printer" | "other";
@@ -18,6 +18,16 @@ const MARK_BTNS: { k: Mark; label: string; cls: string }[] = [
 ];
 const META_TONE: Record<string, "green" | "amber" | "red" | "slate"> = { sent: "green", queued: "amber", failed: "red", not_reportable: "slate", cancelled: "slate" };
 
+/** v2.120: what "Send to Meta" did, in words */
+function sendText(r: MetaSendResult): string {
+  if (!r.tried) return r.waiting_keys ? "Nothing could be sent yet — the Meta keys for it aren't on the server." : "Nothing to send — every marked lead has already gone to Meta.";
+  const parts = [`${r.sent} sent to Meta`];
+  if (r.failed) parts.push(`${r.failed} failed (see the Meta log)`);
+  if (r.not_reportable) parts.push(`${r.not_reportable} not reportable (no ad click ID)`);
+  if (r.left) parts.push(`${r.left} more still to send — press Send again`);
+  return parts.join(" · ") + ".";
+}
+
 const STATUS_TONE: Record<string, "amber" | "blue" | "red" | "slate"> = { pending: "amber", doctor: "blue", printer: "red", other: "slate" };
 const fmtPhone = (p: string) => (p.startsWith("91") && p.length === 12 ? `+91 ${p.slice(2, 7)} ${p.slice(7)}` : `+${p}`);
 
@@ -27,6 +37,12 @@ export function WaLeads() {
   const [tab, setTab] = useState<"leads" | "log" | "meta">("leads");
   const [sel, setSel] = useState<number[]>([]); // v2.118: bulk marking
   const [marking, setMarking] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [sendMsg, setSendMsg] = useState<string | null>(null);
+  async function doSend(ids?: number[]) { // v2.120: only when pressed
+    setSending(true); setErr(null); setSendMsg(null);
+    try { setSendMsg(sendText(await waLeadsService.metaSend(ids))); setSel([]); load(); } catch (e) { setErr(errorMessage(e)); } finally { setSending(false); }
+  }
   async function doMark(ids: number[], st: Mark) {
     if (!ids.length) return;
     setMarking(true); setErr(null);
@@ -61,9 +77,17 @@ export function WaLeads() {
       <PageHeader title="WhatsApp Leads"
         subtitle="Every WhatsApp enquiry on our Yes Print numbers (through MSG91) — one lead per mobile number, with all its messages."
         actions={tab === "leads" ? (
+          <div className="flex flex-wrap gap-2">
+          {r?.can_mark && (
+            <Button loading={sending} disabled={!r.meta_pending} onClick={() => doSend()}
+              title="Sends the Doctor / Printer markings that haven't gone to Meta yet. Nothing is sent by itself.">
+              Send to Meta{r.meta_pending ? ` (${r.meta_pending})` : ""}
+            </Button>
+          )}
           <a href={`/api/wa-leads/export?${waQuery(exportFilters)}`} className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
             <Download className="h-4 w-4" aria-hidden /> Excel
           </a>
+          </div>
         ) : undefined} />
 
       <div className="mb-4 flex gap-1 border-b border-slate-200">
@@ -82,10 +106,11 @@ export function WaLeads() {
       )}
       {r && tab === "leads" && r.can_mark && (!r.meta_ready.doctor || !r.meta_ready.printer) && (
         <div className="mb-4"><Alert tone="navy">
-          Markings are saved now. Sending to Meta starts once these are added on the server: {r.meta_ready.missing.join(", ")}.
-          Everything marked before that is sent then.
+          Markings are saved. Nothing goes to Meta by itself — it goes only when you press <b>Send to Meta</b>, and that works
+          once these are added on the server: {r.meta_ready.missing.join(", ")}.
         </Alert></div>
       )}
+      {sendMsg && <div className="mb-3"><Alert tone="green">{sendMsg}</Alert></div>}
       {err && <div className="mb-3"><Alert>{err}</Alert></div>}
 
       {tab === "log" ? <RawLog onChanged={load} /> : tab === "meta" ? <MetaLog /> : (
@@ -118,6 +143,8 @@ export function WaLeads() {
                 <button key={b.k} type="button" disabled={marking} onClick={() => doMark(sel, b.k)}
                   className={cx("rounded px-3 py-1 text-xs font-semibold text-white disabled:opacity-50", b.cls)}>{b.label}</button>
               ))}
+              <button type="button" disabled={sending} onClick={() => doSend(sel)}
+                className="ml-2 rounded bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50">Send selected to Meta</button>
               <button type="button" className="ml-auto text-xs underline" onClick={() => setSel([])}>Clear</button>
             </div>
           )}
@@ -249,7 +276,14 @@ function LeadModal({ id, onClose, onChanged }: { id: number; onClose: () => void
             )}
             {d.meta_calls.length > 0 && (
               <div className="mt-2 space-y-1 text-xs">
-                <div className="font-medium text-slate-700">Meta</div>
+                <div className="flex items-center gap-2 font-medium text-slate-700">Meta
+                  {d.can_retry && d.meta_calls.some((j) => j.status === "queued" || j.status === "failed") && (
+                    <Button variant="secondary" loading={busy} onClick={async () => {
+                      setBusy(true); setErr(null);
+                      try { const x = await waLeadsService.metaSend([id]); window.alert(sendText(x)); get(); onChanged(); } catch (e) { setErr(errorMessage(e)); } finally { setBusy(false); }
+                    }}>Send this lead to Meta</Button>
+                  )}
+                </div>
                 {d.meta_calls.map((j) => <MetaLine key={j.id} j={j} canRetry={d.can_retry} onDone={get} />)}
               </div>
             )}
@@ -395,8 +429,9 @@ function MetaLine({ j, canRetry, onDone }: { j: MetaJob; canRetry: boolean; onDo
       {canRetry && (j.status === "failed" || j.status === "queued") && (
         <button type="button" disabled={busy} className="font-medium text-navy-700 hover:underline disabled:opacity-50" onClick={async () => {
           setBusy(true);
-          try { await waLeadsService.metaRetry(j.id); window.setTimeout(onDone, 1500); } finally { setBusy(false); }
-        }}>Send again</button>
+          try { const x = await waLeadsService.metaRetry(j.id); window.alert(sendText(x)); onDone(); }
+          catch (e) { window.alert(errorMessage(e)); } finally { setBusy(false); }
+        }}>{j.status === "failed" ? "Send again" : "Send now"}</button>
       )}
       {j.last_error && <span className="basis-full text-[11px] text-slate-500">{j.last_error}</span>}
     </div>
@@ -420,7 +455,7 @@ function MetaLog() {
         <b> exclusion audience</b> (removed again if the marking changes). Other → nothing.
       </p>
       {r && (!r.ready.doctor || !r.ready.printer) && (
-        <div className="mb-3"><Alert tone="amber">Waiting for the Meta keys on the server: {r.ready.missing.join(", ")}. Calls stay &quot;Waiting&quot; until then.</Alert></div>
+        <div className="mb-3"><Alert tone="amber">The Meta keys aren&apos;t on the server yet: {r.ready.missing.join(", ")}. Calls stay &quot;Not sent yet&quot; — nothing is sent until you press Send to Meta.</Alert></div>
       )}
       <div className="mb-3 flex flex-wrap items-center gap-1.5">
         {[["", "All"], ...Object.entries(r?.statuses ?? {})].map(([k, label]) => (

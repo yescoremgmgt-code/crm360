@@ -18,8 +18,9 @@ export interface MetaJob {
 export interface MetaReady { doctor: boolean; printer: boolean; missing: string[] }
 export interface MetaJobList {
   items: MetaJob[]; total: number; page: number; page_size: number; counts: Record<string, number>;
-  statuses: Record<string, string>; ready: MetaReady; can_retry: boolean;
+  statuses: Record<string, string>; ready: MetaReady; can_retry: boolean; pending: number;
 }
+export interface MetaSendResult { tried: number; sent: number; failed: number; not_reportable: number; left: number; waiting_keys: number }
 export interface WaMessage {
   id: number; uuid: string | null; number: string | null; number_label: string | null; customer_name: string | null;
   content_type: string | null; text: string | null; caption: string | null; button: unknown; interactive: unknown;
@@ -36,7 +37,7 @@ export interface WaLeadList {
   items: WaLead[]; total: number; page: number; page_size: number;
   counts: Record<string, number>; statuses: Record<string, string>;
   numbers: { number: string; label: string | null }[]; ads: { ad_id: string; headline: string | null; leads: number }[];
-  errors: number; can_manage: boolean; webhook_ready: boolean; can_mark: boolean; meta_ready: MetaReady;
+  errors: number; can_manage: boolean; webhook_ready: boolean; can_mark: boolean; meta_ready: MetaReady; meta_pending: number;
 }
 export interface WaEvent {
   id: number; received_at: string; uuid: string | null; status: string; error: string | null; attempts: number;
@@ -63,6 +64,8 @@ export const waLeadsService = {
   mark: (leadIds: number[], status: "doctor" | "printer" | "other", note?: string) =>
     api<{ ok: boolean; queued: number }>("/wa-leads/mark", { method: "POST", body: { lead_ids: leadIds, status, note: note || null } }),
   metaLog: (status: string, page: number) => api<MetaJobList>(`/wa-leads/meta-log?${waQuery({ status, page })}`),
-  metaRetry: (id: number) => api<{ ok: boolean }>(`/wa-leads/meta-log/${id}/retry`, { method: "POST", body: {} }),
+  metaRetry: (id: number) => api<MetaSendResult>(`/wa-leads/meta-log/${id}/retry`, { method: "POST", body: {} }),
+  /** v2.120: nothing goes to Meta by itself — this sends the marked leads' calls not sent yet (all, or these leads) */
+  metaSend: (leadIds?: number[]) => api<MetaSendResult>("/wa-leads/meta-send", { method: "POST", body: { lead_ids: leadIds ?? null } }),
   reprocess: (id: number) => api<{ status: string; error?: string | null; lead_id?: number | null }>(`/wa-leads/events/${id}/reprocess`, { method: "POST", body: {} }),
 };
