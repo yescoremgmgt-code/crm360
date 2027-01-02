@@ -77,6 +77,9 @@ class Settings(BaseSettings):
         description="Contact for push services: mailto:you@example.com or your https:// address",
     )
     max_upload_mb: int = 15
+    # v2.117: WhatsApp Leads — MSG91 sends this value in a custom header on its inbound webhook (set it in .env only)
+    msg91_webhook_secret: str = ""
+    msg91_webhook_header: str = "X-Webhook-Secret"
 
     @field_validator("environment")
     @classmethod

@@ -1,4 +1,5 @@
 import {
+  MessageCircle,
   Send,
   Layers,
   ScrollText,
@@ -103,6 +104,7 @@ export const ADMIN_NAV: NavItem[] = [
   { label: "Transport charges", href: "/admin/freight", icon: Truck }, // v2.96
   { label: "My Tasks", href: "/admin/my-tasks", icon: ClipboardList },
   { label: "Lead Reports", href: "/admin/lead-reports", icon: TrendingUp },
+  { label: "WhatsApp Leads", href: "/admin/whatsapp-leads", icon: MessageCircle }, // v2.117
   { label: "Lead quality", href: "/admin/lead-quality", icon: Star }, // v2.106
   { label: "Sales Orders", href: "/admin/orders", icon: ReceiptText },
   { label: "Estimates", href: "/admin/estimates", icon: Calculator },
@@ -148,6 +150,7 @@ export const EMPLOYEE_NAV: NavItem[] = [
   { label: "To approve", href: "/employee/approvals", icon: UserCheck, assigners: true },
   { label: "Lead Report", href: "/employee/lead-reports", icon: TrendingUp, roles: ["lead_reporter"] },
   { label: "Ad sets", href: "/employee/lead-reports/ad-sets", icon: Target, roles: ["ad_sets_manager"] }, // v2.106
+  { label: "WhatsApp Leads", href: "/employee/whatsapp-leads", icon: MessageCircle, roles: ["ad_sets_manager", "management"] }, // v2.117
   { label: "Lead quality", href: "/employee/lead-quality", icon: Star, roles: ["lead_quality"] }, // v2.106
   { label: "Not Started", href: "/employee/tasks/status/not-started", icon: CircleDashed },
   { label: "In Progress", href: "/employee/tasks/status/in-progress", icon: Loader },

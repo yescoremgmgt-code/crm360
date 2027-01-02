@@ -163,6 +163,12 @@ def _watch_orders_once() -> None:
 
         given = dispatch_waiting(db, _SYSTEM)  # v2.72: the Order Pool, one order per designer per 15 minutes
         db.commit()
+        from app.services.wa_leads import sweep as sweep_wa
+
+        try:
+            sweep_wa(db)  # v2.117: WhatsApp requests not processed yet, attachments still to save
+        except Exception:  # noqa: BLE001
+            logger.exception("WhatsApp leads sweep failed")
         from app.services.desktop_alerts import watch_app_off
 
         if watch_app_off(db):  # v2.103: a present designer's Windows app is off

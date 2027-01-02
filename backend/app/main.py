@@ -40,6 +40,7 @@ from app.api.routes import (
     mcp as mcp_routes,
     notifications,
     lead_reports as lead_reports_routes,
+    wa_leads as wa_leads_routes,
     oauth as oauth_routes,
     order_reports as order_reports_routes,
     orders as orders_routes,
@@ -80,7 +81,7 @@ async def lifespan(_: "FastAPI"):
 app = FastAPI(
     title="Yes Print CRM 360 API",
     description="Company Management & Task Accountability System",
-    version="2.116.0",
+    version="2.117.0",
     # Interactive API docs only in development.
     docs_url=None if settings.is_production else "/api/docs",
     redoc_url=None,
@@ -170,6 +171,7 @@ app.include_router(reports.router, prefix=API_PREFIX)
 app.include_router(settings_routes.router, prefix=API_PREFIX)
 app.include_router(push_routes.router, prefix=API_PREFIX)
 app.include_router(lead_reports_routes.router, prefix=API_PREFIX)
+app.include_router(wa_leads_routes.router, prefix=API_PREFIX)  # v2.117: WhatsApp Leads
 app.include_router(order_reports_routes.router, prefix=API_PREFIX)
 app.include_router(orders_routes.router, prefix=API_PREFIX)
 app.include_router(bills_routes.router, prefix=API_PREFIX)
